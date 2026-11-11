@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
+
+package ui
+
+import (
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/UncleJS/podmanTUI/internal/actions"
+	"github.com/UncleJS/podmanTUI/internal/podman"
+	"github.com/UncleJS/podmanTUI/internal/probe"
+	"github.com/UncleJS/podmanTUI/internal/urls"
+)
+
+// RowKind is the kind of a list row.
+type RowKind int
+
+const (
+	// RowPod is a pod.
+	RowPod RowKind = iota
+	// RowMember is a container inside a pod.
+	RowMember
+	// RowContainer is a standalone container.
+	RowContainer
+)
+
+// Row is one selectable line of the tree list.
+type Row struct {
+	Kind    RowKind
+	ID      string
+	Name    string
+	State   string // pod status or container state
+	Status  string // container human status ("Up 8 hours")
+	Image   string
+	Unit    string
+	PodID   string
+	PodName string
+	Created time.Time
+	Labels  map[string]string
+	// Ports are shown in the Ports column (nil for pod members).
+	Ports []podman.Port
+	// LinkPorts are used for opening/copying and the detail pane; for a pod
+	// member these are the pod's ports.
+	LinkPorts []podman.Port
+	Last      bool // last member of its pod (draws └─)
+	Members   int  // pods: number of member containers
+}
+
+// Key identifies a row across refreshes.
+func (r Row) Key() string {
+	if r.Kind == RowPod {
+		return "pod:" + r.ID
+	}
+	return "ctr:" + r.ID
+}
+
+// Target is what lifecycle/log actions act on.
+func (r Row) Target() actions.Target {
+	t := actions.Target{Kind: actions.KindContainer, ID: r.ID, Name: r.Name, Unit: r.Unit}
+	if r.Kind == RowPod {
+		t.Kind = actions.KindPod
+	}
+	return t
+}
+
+// KindLabel is "pod" or "container".
+func (r Row) KindLabel() string {
+	if r.Kind == RowPod {
+		return "pod"
+	}
+	return "container"
+}
+
+// Filter selects which rows are shown.
+type Filter struct {
+	All   bool   // false: running only
+	Query string // case-insensitive substring of name/image/pod name
+}
+
+// PodRunning reports whether a pod counts as running (status not Exited/Created/Stopped).
+func PodRunning(status string) bool {
+	switch strings.ToLower(status) {
+	case "exited", "created", "stopped", "":
+		return false
+	}
+	return true
+}
+
+// ContainerRunning reports whether a container state counts as running.
+func ContainerRunning(state string) bool {
+	switch strings.ToLower(state) {
+	case "running", "paused", "restarting", "stopping":
+		return true
+	}
+	return false
+}
+
+func containerMatches(c podman.Container, q string) bool {
+	return q == "" ||
+		strings.Contains(strings.ToLower(c.Name), q) ||
+		strings.Contains(strings.ToLower(c.Image), q) ||
+		strings.Contains(strings.ToLower(c.PodName), q)
+}
+
+// BuildRows flattens a Snapshot into tree rows: each pod followed by its
+// members, then the standalone containers.
+func BuildRows(s podman.Snapshot, f Filter) []Row {
+	q := strings.ToLower(strings.TrimSpace(f.Query))
+	var rows []Row
+	for _, p := range s.Pods {
+		if !f.All && !PodRunning(p.Status) {
+			continue
+		}
+		podHit := q == "" || strings.Contains(strings.ToLower(p.Name), q)
+		var members []podman.Container
+		for _, c := range p.Containers {
+			if c.IsInfra {
+				continue
+			}
+			if podHit || containerMatches(c, q) {
+				members = append(members, c)
+			}
+		}
+		if !podHit && len(members) == 0 {
+			continue
+		}
+		total := 0
+		for _, c := range p.Containers {
+			if !c.IsInfra {
+				total++
+			}
+		}
+		rows = append(rows, Row{
+			Kind: RowPod, ID: p.ID, Name: p.Name, State: p.Status, Unit: p.Unit,
+			Created: p.Created, Labels: p.Labels, Ports: p.Ports, LinkPorts: p.Ports,
+			Members: total,
+		})
+		for i, c := range members {
+			rows = append(rows, Row{
+				Kind: RowMember, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status,
+				Image: c.Image, Unit: c.Unit, PodID: p.ID, PodName: p.Name,
+				Created: c.Created, Labels: c.Labels, LinkPorts: p.Ports,
+				Last: i == len(members)-1,
+			})
+		}
+	}
+	for _, c := range s.Standalone {
+		if c.IsInfra {
+			continue
+		}
+		if !f.All && !ContainerRunning(c.State) {
+			continue
+		}
+		if !containerMatches(c, q) {
+			continue
+		}
+		rows = append(rows, Row{
+			Kind: RowContainer, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status,
+			Image: c.Image, Unit: c.Unit, Created: c.Created, Labels: c.Labels,
+			Ports: c.Ports, LinkPorts: c.Ports,
+		})
+	}
+	return rows
+}
+
+// FindRow returns the index of the row with key, or fallback clamped to the
+// row range when it is gone (-1 for no rows).
+func FindRow(rows []Row, key string, fallback int) int {
+	if len(rows) == 0 {
+		return -1
+	}
+	if key != "" {
+		for i, r := range rows {
+			if r.Key() == key {
+				return i
+			}
+		}
+	}
+	return max(0, min(fallback, len(rows)-1))
+}
+
+// Counts summarises a Snapshot (infra containers excluded).
+type Counts struct {
+	Pods, PodsRunning, Containers, Running int
+}
+
+// CountSnapshot counts pods and containers in s.
+func CountSnapshot(s podman.Snapshot) Counts {
+	var c Counts
+	add := func(ct podman.Container) {
+		if ct.IsInfra {
+			return
+		}
+		c.Containers++
+		if ContainerRunning(ct.State) {
+			c.Running++
+		}
+	}
+	for _, p := range s.Pods {
+		c.Pods++
+		if PodRunning(p.Status) {
+			c.PodsRunning++
+		}
+		for _, ct := range p.Containers {
+			add(ct)
+		}
+	}
+	for _, ct := range s.Standalone {
+		add(ct)
+	}
+	return c
+}
+
+// LinkInfo is a urls.Link with its probe result.
+type LinkInfo struct {
+	urls.Link
+	Probe  probe.Result
+	Probed bool
+}
+
+// Frontend reports whether the port answered HTTP(S).
+func (l LinkInfo) Frontend() bool { return l.Probed && l.Probe.Frontend() }
+
+// Badge is the probe badge ("…" while unknown).
+func (l LinkInfo) Badge() string {
+	if !l.Probed {
+		return "…"
+	}
+	return l.Probe.Badge()
+}
+
+// BuildLinks creates links for ports using cached probe results from get
+// (may be nil). Frontends come first, then other TCP ports, then UDP; each
+// group by host port.
+func BuildLinks(ports []podman.Port, mode urls.HostMode, hosts urls.Hosts, get func(string) (probe.Result, bool)) []LinkInfo {
+	if len(ports) == 0 {
+		return nil
+	}
+	lookup := func(p podman.Port) (probe.Result, bool) {
+		if get == nil || strings.EqualFold(p.Protocol, "udp") {
+			return probe.Result{}, false
+		}
+		r, ok := get(urls.ProbeAddr(p))
+		if ok && r.Kind == probe.Unknown {
+			ok = false
+		}
+		return r, ok
+	}
+	scheme := func(p podman.Port) string {
+		if r, ok := lookup(p); ok {
+			return r.Scheme()
+		}
+		return "http"
+	}
+	base := urls.Build(ports, mode, hosts, scheme)
+	out := make([]LinkInfo, len(base))
+	for i, l := range base {
+		r, ok := lookup(l.Port)
+		out[i] = LinkInfo{Link: l, Probe: r, Probed: ok}
+	}
+	rank := func(l LinkInfo) int {
+		switch {
+		case l.URL == "":
+			return 2
+		case l.Frontend():
+			return 0
+		default:
+			return 1
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ri, rj := rank(out[i]), rank(out[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return out[i].Port.HostPort < out[j].Port.HostPort
+	})
+	return out
+}
+
+// URLLinks returns the links that have a URL (TCP ports).
+func URLLinks(links []LinkInfo) []LinkInfo {
+	var out []LinkInfo
+	for _, l := range links {
+		if l.URL != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// DirectLink picks the link to act on without asking: the only frontend, or
+// the only URL. ok is false when the user must choose (or nothing exists).
+func DirectLink(links []LinkInfo) (LinkInfo, bool) {
+	cands := URLLinks(links)
+	var fronts []LinkInfo
+	for _, l := range cands {
+		if l.Frontend() {
+			fronts = append(fronts, l)
+		}
+	}
+	if len(fronts) == 1 {
+		return fronts[0], true
+	}
+	if len(cands) == 1 {
+		return cands[0], true
+	}
+	return LinkInfo{}, false
+}
+
+// ProbeAddrs lists the distinct TCP addresses to probe for a Snapshot: the
+// ports of every pod and standalone container.
+func ProbeAddrs(s podman.Snapshot) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(ports []podman.Port) {
+		for _, p := range ports {
+			if strings.EqualFold(p.Protocol, "udp") || p.HostPort <= 0 {
+				continue
+			}
+			a := urls.ProbeAddr(p)
+			if !seen[a] {
+				seen[a] = true
+				out = append(out, a)
+			}
+		}
+	}
+	for _, p := range s.Pods {
+		add(p.Ports)
+	}
+	for _, c := range s.Standalone {
+		add(c.Ports)
+	}
+	return out
+}

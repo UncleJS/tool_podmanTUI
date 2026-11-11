@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 UncleJS
+
+// Package podman reads pod and container state from the rootless podman CLI.
+package podman
+
+import (
+	"context"
+	"time"
+)
+
+// SystemdUnitLabel is set by Quadlet/podman-generate-systemd on managed objects.
+const SystemdUnitLabel = "PODMAN_SYSTEMD_UNIT"
+
+// Port is one published port mapping (a range is expanded into several Ports).
+type Port struct {
+	HostIP        string // "" / "0.0.0.0" / "::" means all interfaces
+	HostPort      int
+	ContainerPort int
+	Protocol      string // "tcp" or "udp"
+}
+
+// Container is a container as shown in the TUI.
+type Container struct {
+	ID        string
+	Name      string
+	Image     string
+	State     string // running, exited, created, paused, ...
+	Status    string // human status, e.g. "Up 8 hours"
+	PodID     string
+	PodName   string
+	IsInfra   bool
+	Ports     []Port
+	Labels    map[string]string
+	Created   time.Time
+	Unit      string // systemd --user unit from SystemdUnitLabel, "" if none
+}
+
+// Pod is a pod with its member containers (infra container excluded from Containers).
+type Pod struct {
+	ID         string
+	Name       string
+	Status     string // Running, Exited, Degraded, ...
+	InfraID    string
+	Labels     map[string]string
+	Created    time.Time
+	Unit       string // systemd --user unit, "" if none
+	Ports      []Port // deduplicated ports published by the pod
+	Containers []Container
+}
+
+// Snapshot is the full state at one point in time.
+type Snapshot struct {
+	Pods       []Pod       // sorted by name
+	Standalone []Container // containers not in any pod, sorted by name
+	Taken      time.Time
+}
+
+// Runner executes a podman command and returns its stdout. Tests stub it.
+type Runner interface {
+	Run(ctx context.Context, args ...string) ([]byte, error)
+}
+
+// Source produces Snapshots. *Client implements it.
+type Source interface {
+	Snapshot(ctx context.Context) (Snapshot, error)
+}

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+#
+# Demo non-HTTP TCP service: busybox nc on port 9000 (published by the pod as
+# 18081). Every connection receives "hello" and is closed.
+
+[Unit]
+Description=podmanTUI demo tcp (busybox nc)
+
+[Container]
+ContainerName=podmantui-demo-tcp
+Image=docker.io/library/alpine:3.24
+Pod=podmantui-demo.pod
+Label=io.podmantui.project=podmantui
+Exec=nc -lk -p 9000 -e echo hello
+
+[Service]
+Restart=on-failure

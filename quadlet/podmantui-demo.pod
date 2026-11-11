@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+#
+# Demo pod with sample targets for podmanTUI.
+# Generated systemd unit: podmantui-demo-pod.service
+#   18080 -> nginx (HTTP frontend)
+#   18081 -> plain TCP listener (non-HTTP)
+
+[Unit]
+Description=podmanTUI demo pod
+
+[Pod]
+PodName=podmantui-demo
+Label=io.podmantui.project=podmantui
+PublishPort=18080:80
+PublishPort=18081:9000

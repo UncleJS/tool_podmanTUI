@@ -1,0 +1,27 @@
+[
+  {
+    "Cgroup": "user.slice",
+    "Containers": [
+      {"Id": "infra1", "Names": "web-infra", "Status": "running", "RestartCount": 0},
+      {"Id": "app1", "Names": "web-app", "Status": "running", "RestartCount": 0},
+      {"Id": "db1", "Names": "web-db", "Status": "running", "RestartCount": 0}
+    ],
+    "Created": "2026-11-11T06:24:32.519379159+02:00",
+    "Id": "pod-web",
+    "InfraId": "infra1",
+    "Name": "web",
+    "Namespace": "",
+    "Networks": [],
+    "Status": "Running",
+    "Labels": {"PODMAN_SYSTEMD_UNIT": "web-pod.service"}
+  },
+  {
+    "Containers": [],
+    "Created": "2026-11-10T01:00:00Z",
+    "Id": "pod-alpha",
+    "InfraId": "",
+    "Name": "alpha",
+    "Status": "Created",
+    "Labels": null
+  }
+]

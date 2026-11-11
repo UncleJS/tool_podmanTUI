@@ -1,0 +1,178 @@
+# podmanTUI
+
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+[![Go 1.25](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![Podman rootless](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io/)
+[![Bubble Tea](https://img.shields.io/badge/TUI-Bubble_Tea-FF5F87)](https://github.com/charmbracelet/bubbletea)
+
+A terminal UI that lists your rootless Podman pods and containers and turns their published ports into clickable, probed URLs, with open-in-browser, start/stop/restart and logs.
+
+## Table of Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Usage](#usage)
+  - [Keybindings](#keybindings)
+  - [Flags](#flags)
+- [Scripts](#scripts)
+  - [Uninstall flags](#uninstall-flags)
+  - [Demo pod](#demo-pod)
+- [How it works](#how-it-works)
+- [Development](#development)
+- [License](#license)
+
+## Features
+
+- Tree view of pods with their member containers nested, plus standalone containers, with state, image, ports and creation time (`yyyy-MM-dd HH:mm:ss`, local time).
+- One URL per published TCP port (port ranges expanded); UDP ports are listed without a link.
+- HTTP probe of every port: `HTTP 200`, `HTTPS 302`, `TCP` (open but not HTTP) or `closed`. HTTP(S) ports are marked as frontends and sorted first.
+- URLs are OSC 8 hyperlinks (Ctrl-click in modern terminals); open one in the browser with `xdg-open`, or copy it with OSC 52 (no clipboard tool needed).
+- URL host switches between `localhost`, the LAN IP and the hostname.
+- Start, stop and restart pods and containers. Quadlet-managed ones go through `systemctl --user` so systemd state stays consistent.
+- Live log view (`podman logs -f`) with timestamps in `yyyy-MM-dd HH:mm:ss`.
+- Filter by text, or toggle between running-only and all.
+
+[↑ Back to TOC](#table-of-contents)
+
+## Requirements
+
+- Linux with rootless Podman 5.x (`podman info --format '{{.Host.Security.Rootless}}'` prints `true`).
+- A systemd user session (`systemctl --user` works) for the Quadlet demo and for Quadlet-managed units.
+- `xdg-open` for opening URLs in the browser (optional).
+- A terminal with OSC 8 / OSC 52 support for clickable links and copy (optional).
+
+No Go toolchain is needed on the host: the binary is built inside a container.
+
+[↑ Back to TOC](#table-of-contents)
+
+## Install
+
+```bash
+scripts/install.sh
+```
+
+This checks the prerequisites, runs the tests and the static build inside Podman and copies the binary to `~/.local/bin/podmantui`. Make sure `~/.local/bin` is on your `PATH` (the script warns if it is not).
+
+To also get the [demo pod](#demo-pod), add `--demo`. This copies the demo Quadlet units to `~/.config/containers/systemd/` and reloads the systemd user daemon. You can run it later too, to add the demo to an existing install:
+
+```bash
+scripts/install.sh --demo
+```
+
+To rebuild after a code change, run `scripts/build.sh`.
+
+[↑ Back to TOC](#table-of-contents)
+
+## Usage
+
+```bash
+podmantui
+```
+
+Optionally install and start the demo pod first (`scripts/install.sh --demo`, then `scripts/start.sh`) to have something to look at.
+
+### Keybindings
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓`, `k` / `j` | Move the selection |
+| `pgup` / `pgdn` | Page up / down |
+| `enter` / `o` | Open the first frontend URL in the browser (a picker appears if there are several) |
+| `y` | Copy the URL to the clipboard (OSC 52) |
+| `s` | Start the pod / container |
+| `x` | Stop the pod / container (asks for confirmation) |
+| `R` | Restart the pod / container (asks for confirmation) |
+| `l` | Show logs |
+| `h` | Cycle the URL host: localhost, LAN IP, hostname |
+| `a` | Toggle running-only / all |
+| `/` | Filter |
+| `esc` | Clear the filter / close the current view |
+| `r` | Refresh now |
+| `?` | Help |
+| `q` | Quit |
+
+### Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--interval` | `2s` | Refresh interval |
+| `--all` | off | Show stopped pods and containers too |
+| `--host` | `localhost` | URL host: `localhost`, `lan` or `hostname` |
+| `--version` | | Print the version and exit |
+
+[↑ Back to TOC](#table-of-contents)
+
+## Scripts
+
+All lifecycle scripts live in `scripts/`. They only call `podman` and `systemctl --user`, work from any directory, are idempotent and accept `-h` / `--help`. Shared names (image, pod, units, ports, paths) are in `scripts/common.sh`.
+
+| Script | Does |
+|--------|------|
+| `scripts/install.sh` | Check rootless Podman and the systemd user session, run `build.sh`. With `--demo`, also copy `quadlet/*` to `~/.config/containers/systemd/` and run `systemctl --user daemon-reload`. |
+| `scripts/build.sh` | Build `localhost/podmantui-builder:latest` (vet, test and static build in the container), extract `/podmantui` to `~/.local/bin/podmantui`, prune dangling project images. |
+| `scripts/test.sh` | Run `go vet` and `go test` inside Podman (`podman build --target test`). |
+| `scripts/start.sh` | `systemctl --user start` the demo pod and print its URLs (needs `install.sh --demo`). |
+| `scripts/stop.sh` | `systemctl --user stop` the demo pod. |
+| `scripts/restart.sh` | Run `stop.sh`, then `start.sh`. |
+| `scripts/uninstall.sh` | Stop the services and remove everything the repo created (see below). |
+
+`scripts/uninstall.sh` by default stops the demo services and runs `reset-failed`, then removes the project's containers, the demo pod, the built images with their intermediate and dangling layers, the base images pulled for the repo (`golang:1.25-alpine`, `nginx:1.30-alpine`, `alpine:3.24`; skipped and reported if another container still uses them), project networks and secrets, and `~/.local/bin/podmantui`. Volumes and Quadlet units are kept unless a flag asks for them. At the end it checks `podman ps -a`, `pod ls`, `images`, `volume ls`, `network ls`, `secret ls`, the unit directory, the binary and the systemd user units for anything named or labelled `podmantui`, reports what it finds, and exits non-zero if something that should be gone remains.
+
+### Uninstall flags
+
+| Flag | Effect |
+|------|--------|
+| `--purge` | Also remove the repo's volumes and their data. |
+| `--remove-quadlets` | Also remove the repo's units from `~/.config/containers/systemd/` and run `systemctl --user daemon-reload`. |
+
+`scripts/uninstall.sh --purge --remove-quadlets` leaves the host as if podmanTUI had never been installed; only the repo checkout remains.
+
+### Demo pod
+
+The units in `quadlet/` define a small pod (`podmantui-demo`, systemd unit `podmantui-demo-pod.service`) to try podmanTUI against:
+
+| Unit | Container | Published port |
+|------|-----------|----------------|
+| `podmantui-demo.pod` | pod `podmantui-demo` | `18080` -> `80`, `18081` -> `9000` |
+| `podmantui-demo-web.container` | `nginx:1.30-alpine` | `http://localhost:18080/` (shows as `HTTP 200`) |
+| `podmantui-demo-tcp.container` | `alpine:3.24` running `nc` | `localhost:18081` (plain TCP, shows as `TCP`) |
+
+The demo units have no `[Install]` section, so they never start on login; use `scripts/start.sh`. They are only installed by `scripts/install.sh --demo`.
+
+[↑ Back to TOC](#table-of-contents)
+
+## How it works
+
+- **Data:** podmanTUI shells out to the Podman CLI with JSON output (`podman pod ps --format json`, `podman ps -a --format json`) every refresh interval. It uses no Podman Go bindings, which need cgo and would break the static build. Ports published on a pod are shown on the pod row.
+- **Quadlet awareness:** containers started by Quadlet carry the `PODMAN_SYSTEMD_UNIT` label. For those, start/stop/restart run `systemctl --user <verb> <unit>`; everything else uses `podman [pod] start|stop|restart`.
+- **HTTP probe:** a small worker pool tries `GET http://` and then `https://` (certificate not verified) on each port with a 1 s timeout and caches the result for 30 s. Ports that answer HTTP(S) are frontends; open ports that do not are `TCP`.
+- **Host binary built in a container:** the TUI has to run as you, on the host, to drive your rootless Podman and systemd user session and to open your browser. Running it in a container would need the Podman socket and host paths mounted in. So the `Containerfile` builds a static binary (`CGO_ENABLED=0`, `scratch` final stage) and `scripts/build.sh` copies it to `~/.local/bin`. No Go toolchain touches the host.
+- **No `.build` Quadlet unit:** a Quadlet `.build` unit needs a build context. After the units are copied to `~/.config/containers/systemd/` that would have to be a host path to the checkout (or a remote Git URL that needs credentials for a private repo), so `scripts/build.sh` runs `podman build` from the repo instead.
+- **No Go cache volume:** `podman build --volume` takes host directories, not named volumes, and bind mounts are not used here. Module downloads are cached by the image layer for `go.mod`/`go.sum` instead.
+
+[↑ Back to TOC](#table-of-contents)
+
+## Development
+
+```bash
+scripts/test.sh     # go vet + go test inside Podman
+scripts/build.sh    # rebuild and reinstall ~/.local/bin/podmantui
+scripts/start.sh    # start the demo pod as a test target (after install.sh --demo)
+```
+
+The `Containerfile` has these stages: `deps` (module download), `test` (`go vet` + `go test`), `build` (static binary with the version from `git describe`) and `final` (`scratch` with `/podmantui`). All Go sources carry an SPDX `AGPL-3.0-or-later` header.
+
+[↑ Back to TOC](#table-of-contents)
+
+## License
+
+Copyright (C) 2026 UncleJS. This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+See [LICENSE](LICENSE) for the full text.
+
+[↑ Back to TOC](#table-of-contents)
+
+---
+
+© 2026 UncleJS — Licensed under [AGPL-3.0-or-later](https://www.gnu.org/licenses/agpl-3.0.txt)
