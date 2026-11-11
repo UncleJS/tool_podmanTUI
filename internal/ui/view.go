@@ -491,7 +491,12 @@ func (m *Model) viewStatus(w int) string {
 
 func (m *Model) viewHelp(w int) string {
 	m.help.Width = w
-	return m.help.View(m.keys)
+	// help.Width does not reliably truncate the short help, so clip every line.
+	lines := strings.Split(m.help.View(m.keys), "\n")
+	for i, l := range lines {
+		lines[i] = clip(l, w)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m *Model) viewLogs() string {

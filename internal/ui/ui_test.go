@@ -6,6 +6,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -231,6 +232,11 @@ func run(m *Model, cmd tea.Cmd) {
 		return
 	}
 	if _, ok := msg.(tickMsg); ok {
+		return
+	}
+	// Cursor blink messages re-arm themselves forever (textinput.Focus starts
+	// them), so following them would never return.
+	if msg != nil && reflect.TypeOf(msg).PkgPath() == "github.com/charmbracelet/bubbles/cursor" {
 		return
 	}
 	if msg != nil {
