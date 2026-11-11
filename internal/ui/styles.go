@@ -42,6 +42,8 @@ var (
 	stylePrompt    = lipgloss.NewStyle().Foreground(colYellow).Bold(true)
 	styleRule      = lipgloss.NewStyle().Foreground(colDim)
 	styleKey       = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	styleWarn      = lipgloss.NewStyle().Foreground(colYellow)
+	styleHot       = lipgloss.NewStyle().Foreground(colOrange).Bold(true)
 )
 
 // stateStyle colours a pod status or container state.

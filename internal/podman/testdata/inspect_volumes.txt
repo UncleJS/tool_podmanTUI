@@ -1,0 +1,5 @@
+infra1
+db1 web-shared web-db-data
+app1 web-shared app-certs
+solo1 zeta-cache
+solo2

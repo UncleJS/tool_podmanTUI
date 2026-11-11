@@ -342,8 +342,8 @@ func (m *Model) viewInfo() string {
 
 // --- content ---
 
-// infoContent builds the info lines of r: header, proxy routes, members and
-// ports.
+// infoContent builds the info lines of r: header, usage, proxy routes,
+// members and ports.
 func (m *Model) infoContent(r Row) []infoLine {
 	var out []infoLine
 	add := func(s string) { out = append(out, infoLine{text: s}) }
@@ -370,6 +370,7 @@ func (m *Model) infoContent(r Row) []infoLine {
 		add(styleDim.Render("image ") + r.Image)
 	}
 
+	out = append(out, m.infoUsage(r, ruleW)...)
 	out = append(out, m.infoRoutes(r, ruleW)...)
 
 	if r.Kind == RowPod {
@@ -657,10 +658,11 @@ func routeLine(rl RouteLink, row Row, inPod bool, pathW, svcW, backW, badgeW int
 	return l
 }
 
-// membersLines lists a pod's member containers.
+// membersLines lists a pod's member containers under a column header, with
+// their CPU, memory and disk use.
 func membersLines(p podman.Pod) []infoLine {
 	var ctrs []podman.Container
-	nameW := 1
+	nameW := len("NAME")
 	for _, c := range p.Containers {
 		if c.IsInfra {
 			continue
@@ -671,10 +673,15 @@ func membersLines(p podman.Pod) []infoLine {
 	if len(ctrs) == 0 {
 		return []infoLine{{text: styleDim.Render("no member containers")}}
 	}
-	out := make([]infoLine, 0, len(ctrs))
+	out := make([]infoLine, 0, len(ctrs)+1)
+	head := fit("NAME", nameW) + "  " + fit("STATE", 10) + "  " + fitRight("CPU", usageW) + "  " + fitRight("MEM", usageW) +
+		"  " + fitRight("DISK", usageW) + "  " + fit("DESCRIPTION", 48) + "  IMAGE"
+	out = append(out, infoLine{text: styleColHead.Render(head)})
 	for _, c := range ctrs {
 		desc := ContainerDescription(c)
-		s := fit(styleText.Render(c.Name), nameW) + "  " + fit(stateStyle(c.State).Render(c.State), 10)
+		cpu, mem, disk := usageCells(c.Stats, c.Disk, ContainerRunning(c.State), false)
+		s := fit(styleText.Render(c.Name), nameW) + "  " + fit(stateStyle(c.State).Render(c.State), 10) +
+			"  " + fitRight(cpu, usageW) + "  " + fitRight(mem, usageW) + "  " + fitRight(disk, usageW)
 		if desc != "" {
 			s += "  " + fit(styleText.Render(desc), 48)
 		} else {

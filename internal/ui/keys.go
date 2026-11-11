@@ -11,6 +11,7 @@ type keyMap struct {
 	Open, Copy                            key.Binding
 	Start, Stop, Restart, Logs, Info      key.Binding
 	Host, All, Filter, Clear, Refresh     key.Binding
+	Sort                                  key.Binding
 	Toggle, Collapse, Expand              key.Binding
 	CollapseAll, ExpandAll                key.Binding
 	Mouse, Click, DoubleClick, Wheel      key.Binding
@@ -37,6 +38,7 @@ func defaultKeys() keyMap {
 		Filter:   key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
 		Clear:    key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "clear filter")),
 		Refresh:  key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
+		Sort:     key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "sort name/cpu/mem/disk")),
 		Toggle:   key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "fold pod")),
 		Collapse: key.NewBinding(key.WithKeys("left"), key.WithHelp("←", "collapse pod")),
 		Expand:   key.NewBinding(key.WithKeys("right"), key.WithHelp("→", "expand pod")),
@@ -66,7 +68,7 @@ func (k keyMap) FullHelp() [][]key.Binding {
 		{k.Open, k.Copy, k.Info, k.Logs, k.Refresh},
 		{k.Start, k.Stop, k.Restart},
 		{k.Toggle, k.Collapse, k.Expand, k.CollapseAll, k.ExpandAll},
-		{k.Host, k.All, k.Filter, k.Clear},
+		{k.Host, k.All, k.Filter, k.Clear, k.Sort},
 		{k.Click, k.DoubleClick, k.Wheel, k.Mouse},
 		{k.Help, k.Quit},
 	}

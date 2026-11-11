@@ -574,6 +574,10 @@ func (m *Model) keyList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, k.All):
 		m.filter.All = !m.filter.All
 		m.rebuild()
+	case key.Matches(msg, k.Sort):
+		m.filter.Sort = m.filter.Sort.Next()
+		m.rebuild() // the selection follows its row key
+		m.setStatus("sort: "+m.filter.Sort.String(), false)
 	case key.Matches(msg, k.Filter):
 		m.mode = modeFilter
 		m.input.SetValue(m.filter.Query)

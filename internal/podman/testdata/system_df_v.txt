@@ -1,0 +1,22 @@
+Images space usage:
+
+REPOSITORY                         TAG         IMAGE ID      CREATED      SIZE        SHARED SIZE  UNIQUE SIZE  CONTAINERS
+docker.io/library/mariadb          11.8        07d6e65bb14b  6 weeks      339.3MB     0B           339.3MB      1
+docker.io/library/traefik          v3.3        3e409fb3109d  2 months     224.9MB     0B           224.9MB      1
+docker.io/library/nginx            1           5a0b1c2d3e4f  3 months     141.4MB     0B           141.4MB      1
+
+Containers space usage:
+
+CONTAINER ID  IMAGE         COMMAND                LOCAL VOLUMES  SIZE        CREATED     STATUS      NAMES
+infra1                                             0              0B          8 hours     running     web-infra
+db1           07d6e65bb14b  mariadbd               2              12.05kB     8 hours     running     web-db
+app1          3e409fb3109d  --configFile=/etc/...  2              106.5MB     8 hours     running     web-app
+solo1         5a0b1c2d3e4f  nginx -g daemon off;   1              1.24MB      1 hour      running     zeta
+
+Local Volumes space usage:
+
+VOLUME NAME                       LINKS       SIZE
+web-db-data                       1           169.7MB
+web-shared                        2           12.16kB
+zeta-cache                        1           1.2GB
+unused-vol                        0           0B

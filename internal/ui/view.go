@@ -49,33 +49,59 @@ func clip(s string, w int) string { return ansi.Truncate(s, max(1, w), "…") }
 
 // layout holds column widths; 0 means the column is hidden.
 type layout struct {
-	name, state, image, ports, created int
+	name, state, cpu, mem, disk, image, ports, created int
+}
+
+// cells are the texts of one list line.
+type cells struct {
+	name, state, cpu, mem, disk, image, ports, created string
 }
 
 const (
 	cursorW = 2
 	gap     = 1
+	// usageW is the width of the CPU, MEM and DISK columns.
+	usageW = 6
+	// minPortsW is the narrowest the ports column gets before another
+	// column is dropped.
+	minPortsW = 24
 	// maxDescW caps a description in the detail headline.
 	maxDescW = 60
 )
 
+// computeLayout sizes the columns for width. It starts with every column
+// and drops CREATED, DISK, MEM, IMAGE and CPU, in that order, until the
+// ports column is at least minPortsW wide.
 func computeLayout(width int) layout {
 	width = max(width, 40)
-	l := layout{state: 10}
-	if width >= 100 {
-		l.created = len(TimeLayout)
+	l := layout{state: 10, cpu: usageW, mem: usageW, disk: usageW, image: 1, created: len(TimeLayout)}
+	l.flex(width)
+	drops := []*int{&l.created, &l.disk, &l.mem, &l.image, &l.cpu}
+	for _, col := range drops {
+		if l.ports >= minPortsW {
+			break
+		}
+		*col = 0
+		l.flex(width)
 	}
-	showImage := width >= 72
+	return l
+}
+
+// flex shares the width left by the fixed columns between name, image (when
+// shown, i.e. image > 0) and ports.
+func (l *layout) flex(width int) {
 	used := cursorW + l.state + gap
-	if l.created > 0 {
-		used += l.created + gap
+	for _, c := range []int{l.cpu, l.mem, l.disk, l.created} {
+		if c > 0 {
+			used += c + gap
+		}
 	}
 	cols := 2 // name, ports
-	if showImage {
+	if l.image > 0 {
 		cols = 3
 	}
 	flex := max(cols*6, width-used-(cols-1)*gap)
-	if showImage {
+	if l.image > 0 {
 		l.name = flex * 30 / 100
 		l.image = flex * 25 / 100
 		l.ports = flex - l.name - l.image
@@ -83,23 +109,31 @@ func computeLayout(width int) layout {
 		l.name = flex * 40 / 100
 		l.ports = flex - l.name
 	}
-	return l
 }
 
-func (l layout) line(name, state, image, ports, created string) string {
+func (l layout) line(c cells) string {
 	var b strings.Builder
-	b.WriteString(fit(name, l.name))
+	b.WriteString(fit(c.name, l.name))
 	b.WriteString(" ")
-	b.WriteString(fit(state, l.state))
+	b.WriteString(fit(c.state, l.state))
+	for _, col := range []struct {
+		w int
+		s string
+	}{{l.cpu, c.cpu}, {l.mem, c.mem}, {l.disk, c.disk}} {
+		if col.w > 0 {
+			b.WriteString(" ")
+			b.WriteString(fitRight(col.s, col.w))
+		}
+	}
 	if l.image > 0 {
 		b.WriteString(" ")
-		b.WriteString(fit(image, l.image))
+		b.WriteString(fit(c.image, l.image))
 	}
 	b.WriteString(" ")
-	b.WriteString(fit(ports, l.ports))
+	b.WriteString(fit(c.ports, l.ports))
 	if l.created > 0 {
 		b.WriteString(" ")
-		b.WriteString(fit(created, l.created))
+		b.WriteString(fit(c.created, l.created))
 	}
 	return b.String()
 }
@@ -207,7 +241,8 @@ func (m *Model) View() string {
 	var out []string
 	out = append(out, m.viewHeader(w))
 	lay := computeLayout(w)
-	out = append(out, clip(styleColHead.Render(strings.Repeat(" ", cursorW)+lay.line("NAME", "STATE", "IMAGE", "PORTS / URLS", "CREATED")), w))
+	head := cells{name: "NAME", state: "STATE", cpu: "CPU", mem: "MEM", disk: "DISK", image: "IMAGE", ports: "PORTS / URLS", created: "CREATED"}
+	out = append(out, clip(styleColHead.Render(strings.Repeat(" ", cursorW)+lay.line(head)), w))
 	out = append(out, m.viewBody(w, lay)...)
 	out = append(out, m.viewDetail(w)...)
 	out = append(out, clip(m.viewStatus(w), w))
@@ -230,14 +265,30 @@ func (m *Model) viewHeader(w int) string {
 	if m.filter.Query != "" {
 		parts = append(parts, "filter: "+stylePrompt.Render(m.filter.Query))
 	}
+	if m.filter.Sort != SortName {
+		parts = append(parts, "sort: "+styleKey.Render(m.filter.Sort.String()))
+	}
 	parts = append(parts,
 		fmt.Sprintf("pods %d/%d · ctrs %d/%d running", c.PodsRunning, c.Pods, c.Running, c.Containers))
 	refreshed := "refreshed " + fmtTime(m.lastFetch)
 	if !m.haveSnap {
 		refreshed = "loading…"
 	}
-	parts = append(parts, refreshed)
-	line := " " + strings.Join(parts, sep)
+	// The usage totals go before "refreshed" and are dropped from the end
+	// (disk, mem, cpu) when the line doesn't fit; the other parts keep
+	// priority and are clipped as before.
+	usage := hostUsageParts(m.snap.Host)
+	var line string
+	for n := len(usage); n >= 0; n-- {
+		all := append([]string(nil), parts...)
+		if n > 0 {
+			all = append(all, strings.Join(usage[:n], styleDim.Render(" · ")))
+		}
+		line = " " + strings.Join(append(all, refreshed), sep)
+		if lipgloss.Width(line) <= w {
+			break
+		}
+	}
 	return styleHeaderBar.Width(w).MaxWidth(w).Render(clip(line, w))
 }
 
@@ -355,8 +406,9 @@ func (m *Model) renderRow(i int, r Row, w int, lay layout) string {
 		ports = portsCell(BuildLinks(r.Ports, m.hostMode, m.cfg.Hosts, m.probeGet()), sel)
 	}
 	created := fmtTime(r.Created)
+	cpu, mem, disk := usageCells(r.Stats, r.Disk, rowRunning(r), sel)
 	if sel {
-		line := lay.line(name, r.State, image, ports, created)
+		line := lay.line(cells{name, r.State, cpu, mem, disk, image, ports, created})
 		return styleSelected.Render(fit("▶ "+line, w))
 	}
 	switch r.Kind {
@@ -370,7 +422,7 @@ func (m *Model) renderRow(i int, r Row, w int, lay layout) string {
 	if r.Kind == RowPod {
 		image = styleDim.Render(image)
 	}
-	line := lay.line(name, stateStyle(r.State).Render(r.State), image, ports, styleDim.Render(created))
+	line := lay.line(cells{name, stateStyle(r.State).Render(r.State), cpu, mem, disk, image, ports, styleDim.Render(created)})
 	return strings.Repeat(" ", cursorW) + line
 }
 
@@ -465,12 +517,57 @@ func (m *Model) linkLine(l LinkInfo, w int, self string) string {
 	return s
 }
 
-// detailLines renders the detail pane for r and returns the link shown on
-// each URL line (by line index) for mouse clicks.
-func (m *Model) detailLines(r Row, w int, self string) ([]string, map[int]LinkInfo) {
+// Detail pane line priorities: when the pane is too short, lines are kept
+// in this order (lower first) and shown in their original order.
+const (
+	prioHead      = iota // rule and info line
+	prioFirstLink        // first link, or "no published ports"
+	prioUsage            // resource usage
+	prioLabels           // labels
+	prioViaPod           // "URLs via pod …:" on members
+	prioMoreLinks        // the other links
+)
+
+// detailLine is a detail pane line with its pruning priority and the link
+// it shows (nil for none).
+type detailLine struct {
+	text string
+	prio int
+	link *LinkInfo
+}
+
+// pruneDetail keeps the h most important lines in their original order and
+// returns their texts and the link on each kept line (by line index).
+func pruneDetail(dl []detailLine, h int) ([]string, map[int]LinkInfo) {
+	idx := make([]int, len(dl))
+	for i := range idx {
+		idx[i] = i
+	}
+	if len(idx) > h {
+		sort.SliceStable(idx, func(a, b int) bool { return dl[idx[a]].prio < dl[idx[b]].prio })
+		idx = idx[:max(0, h)]
+		sort.Ints(idx)
+	}
+	lines := make([]string, 0, len(idx))
 	hits := map[int]LinkInfo{}
+	for _, i := range idx {
+		if dl[i].link != nil {
+			hits[len(lines)] = *dl[i].link
+		}
+		lines = append(lines, dl[i].text)
+	}
+	return lines, hits
+}
+
+// detailLines renders the detail pane for r, pruned to the pane height, and
+// returns the link shown on each URL line (by line index) for mouse clicks.
+func (m *Model) detailLines(r Row, w int, self string) ([]string, map[int]LinkInfo) {
+	var dl []detailLine
+	add := func(text string, prio int, link *LinkInfo) {
+		dl = append(dl, detailLine{text: text, prio: prio, link: link})
+	}
 	title := r.KindLabel() + " " + r.Name
-	lines := []string{m.rule(title, w)}
+	add(m.rule(title, w), prioHead, nil)
 	info := []string{"ID " + shortID(r.ID), "state " + stateStyle(r.State).Render(r.State)}
 	if r.Status != "" {
 		info = append(info, r.Status)
@@ -486,35 +583,37 @@ func (m *Model) detailLines(r Row, w int, self string) ([]string, map[int]LinkIn
 	if r.Kind != RowPod && r.Image != "" {
 		info = append(info, "image "+r.Image)
 	}
-	lines = append(lines, clip(" "+strings.Join(info, styleDim.Render(" · ")), w))
+	add(clip(" "+strings.Join(info, styleDim.Render(" · ")), w), prioHead, nil)
+	if parts := usageParts(r.Stats, r.Disk); len(parts) > 0 {
+		add(clip(" "+strings.Join(parts, styleDim.Render(" · ")), w), prioUsage, nil)
+	}
 
 	links := m.linksFor(r)
 	switch {
 	case len(links) == 0 && r.Kind == RowMember:
-		lines = append(lines, " "+styleDim.Render("no published ports on pod "+r.PodName))
+		add(" "+styleDim.Render("no published ports on pod "+r.PodName), prioFirstLink, nil)
 	case len(links) == 0:
-		lines = append(lines, " "+styleDim.Render("no published ports"))
+		add(" "+styleDim.Render("no published ports"), prioFirstLink, nil)
 	default:
 		if r.Kind == RowMember {
-			lines = append(lines, " "+styleDim.Render("URLs via pod "+r.PodName+":"))
+			add(" "+styleDim.Render("URLs via pod "+r.PodName+":"), prioViaPod, nil)
 		}
-		for _, l := range links {
-			if l.URL != "" {
-				hits[len(lines)] = l
+		for i := range links {
+			l := &links[i]
+			if l.URL == "" {
+				l = nil
 			}
-			lines = append(lines, clip(" "+m.linkLine(l, w-1, self), w))
+			prio := prioMoreLinks
+			if i == 0 {
+				prio = prioFirstLink
+			}
+			add(clip(" "+m.linkLine(links[i], w-1, self), w), prio, l)
 		}
 	}
 	if lbl := labelsText(r.Labels); lbl != "" {
-		lines = append(lines, clip(" "+styleDim.Render("labels "+lbl), w))
+		add(clip(" "+styleDim.Render("labels "+lbl), w), prioLabels, nil)
 	}
-	// Keep the label line visible when the links overflow the pane.
-	if h := m.detailHeight(); len(lines) > h && len(r.Labels) > 0 {
-		last := lines[len(lines)-1]
-		lines = append(lines[:h-1], last)
-		delete(hits, h-1)
-	}
-	return lines, hits
+	return pruneDetail(dl, m.detailHeight())
 }
 
 func labelsText(labels map[string]string) string {

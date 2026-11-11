@@ -72,6 +72,10 @@ type Client struct {
 	unitMu   sync.Mutex
 	unitDesc map[string]string // unit -> cleaned description ("" if none)
 	unitsAt  time.Time         // last full refresh
+
+	// Resource usage (see stats.go and disk.go).
+	stats statsCache
+	disk  diskScanner
 }
 
 // ownerEntry caches a helper lookup, valid while the pod's member PIDs and
@@ -150,6 +154,8 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 	c.fillOwners(ctx, snap.Pods)
 	c.fillTraefik(ctx, &snap)
 	c.fillDescriptions(ctx, &snap)
+	c.fillStats(ctx, &snap)
+	c.fillDisk(ctx, &snap)
 	return snap, nil
 }
 

@@ -13,6 +13,7 @@ A terminal UI that lists your rootless Podman pods and containers and turns thei
 - [Requirements](#requirements)
 - [Install](#install)
 - [Usage](#usage)
+  - [Resource usage](#resource-usage)
   - [Keybindings](#keybindings)
   - [Mouse](#mouse)
   - [Info view](#info-view)
@@ -27,6 +28,7 @@ A terminal UI that lists your rootless Podman pods and containers and turns thei
 ## Features
 
 - Tree view of pods with their member containers nested, plus standalone containers, with state, image, ports and creation time (`yyyy-MM-dd HH:mm:ss`, local time).
+- CPU, memory and disk use per pod and per container (`CPU`, `MEM` and `DISK` columns), with totals in the header, a usage line in the details and a full breakdown (block I/O, network, PIDs, writable layer, every volume) in the info view. `S` sorts by name, CPU, memory or disk.
 - Collapsible pods (`space`, `←` / `→`, `-` / `+` for all, or click the `▾` / `▸` marker) to keep long lists short. Pods start collapsed (`--collapsed=false` starts expanded).
 - Reverse-proxy routes: when a port belongs to a Traefik container, the details say what it does (`traefik websecure · https · 17 routes (i)`, or `traefik web → https :39043` when its plain HTTP only redirects), and the info view (`i`) lists every route split into plain HTTP and TLS: path or host, service, `[login]` / `[ip …]` / `[blocked]` badges, backend, the container that serves it and its description.
 - Descriptions: each pod and container shows its systemd unit `Description=`, or else the OCI image title and description labels.
@@ -79,6 +81,23 @@ podmantui
 
 Optionally install and start the demo pod first (`scripts/install.sh --demo`, then `scripts/start.sh`) to have something to look at.
 
+### Resource usage
+
+The list has `CPU`, `MEM` and `DISK` columns between `STATE` and `IMAGE`. Pod rows show the sums over all of the pod's containers (the infra container included); member and standalone rows show their own use. Sizes use the decimal units Podman uses (`12k`, `99.7M`, `1.49G`; `kB`, `MB`, `GB` elsewhere).
+
+- **CPU** is in percent of one core, like `podman stats` and `top`: `100%` is one full core, so a busy container can show more than `100%` (up to the number of CPUs × 100%). It is shown dim below `1%`, yellow from `80%` and orange from `200%`.
+- **MEM** is the memory in use; yellow from `80%` of the container's limit (or of the host RAM when it has none), orange from `95%`.
+- **DISK** is the writable layer plus the named volumes mounted (the image layers are shared, so they aren't counted).
+- `–` means no data: CPU and MEM for anything that isn't running, DISK until the first background scan (about a minute after start).
+
+On narrow terminals the columns are dropped in this order until the ports column is wide enough again: `CREATED`, `DISK`, `MEM`, `IMAGE`, `CPU`.
+
+The header shows the totals over all running containers, for example `cpu 6.2% · mem 4.1 GB/30.3 GB · disk 17.6 GB`: CPU in percent of one core, memory against the host RAM, and disk as Podman's storage (images + containers + volumes, as `podman system df` counts it). When the header doesn't fit, `disk`, then `mem`, then `cpu` are left out first.
+
+The details show one usage line for the selected pod or container, for example `cpu 4.6% · mem 1.49 GB / 30.3 GB (4.9%) · pids 10 · io r 1.2 MB/s w 0 B/s · net ↓ 12 kB/s ↑ 3 kB/s · disk 1.21 GB (rw 12 kB, vol 1.2 GB)`. Right after start, CPU is the average since the container started and reads `cpu 4.6% avg`; from the second refresh on it is the current use. In a short details pane the line gives way to the first URL, but stays above the labels and the other URLs.
+
+`S` cycles the sort order: name → CPU → memory → disk → name. It sorts the pods, the containers within each pod and the standalone containers, highest first, and the header shows `sort: cpu` (or `mem`, `disk`) while it isn't by name. The selection stays on the same pod or container.
+
 ### Keybindings
 
 | Key | Action |
@@ -97,6 +116,7 @@ Optionally install and start the demo pod first (`scripts/install.sh --demo`, th
 | `i` | Info view: description, proxy routes, members and ports of the selected pod / container |
 | `h` | Cycle the URL host: localhost, LAN IP, hostname |
 | `a` | Toggle running-only / all |
+| `S` | Cycle the sort order: name, CPU, memory, disk |
 | `/` | Filter |
 | `esc` | Clear the filter / close the current view |
 | `r` | Refresh now |
@@ -124,6 +144,7 @@ While podmanTUI captures the mouse, the terminal's own text selection and Ctrl-c
 Press `i` on a pod or container to open a full-screen, scrollable view of it. It updates on every refresh and keeps the selected line.
 
 - **Header:** kind and name, description, state, unit and ID (image for containers).
+- **Usage** (when there is data): CPU now and on average since start, `of 16 CPUs` (100% = one core); memory use, limit and percent; PIDs; block I/O and network totals with their rates; disk: the total (writable layer + volumes), the writable layer, the image + writable layer, and each named volume with its size (largest first, `?` when unknown), plus when it was scanned (`scanned 2026-11-11 20:01:05`, local time). A pod shows its sums and all of its volumes.
 - **Routes**, for each running Traefik container, sorted by port. Traefik serves TLS routers over TLS and the others over plain HTTP on the same port, so each entrypoint is split into a plain block (`http://…`) and a TLS block (`https://…`, marked `(TLS)` when the port has both). The block header is the URL that reaches it from this host (the published host port, so `39043` → `https://127.0.0.1:39043/` when the port is pinned to `127.0.0.1`) and the entrypoint name, plus an entrypoint-wide redirect such as `→ https :39043`. When two entrypoints carry exactly the same TLS routes (routers on both `web` and `websecure`), they are listed once, under the entrypoint that has no plain routes (else `websecure`, else the lowest port), and the other shows a single line such as `https://127.0.0.1:39080/  web (TLS)  same 17 routes as websecure`. Under each header, one line per route, highest priority first:
   - the path (or `host <name>` for a `Host()` rule that needs DNS);
   - the service: `traefik dashboard`, `traefik noop`, or `→ … (redirect)` for redirect-only routes. A redirectRegex replacement drops its leading `${1}` (the original scheme and host) and shows other captures as `…`, so `${1}/idp/if/user/` reads `→ /idp/if/user/ (redirect)`;
@@ -131,7 +152,7 @@ Press `i` on a pod or container to open a full-screen, scrollable view of it. It
   - the backend `host:port`, the container that listens on it, `(needs DNS)` where it applies, and that container's description.
 
   Entrypoints that aren't published show `:port/tcp · not published` and have no URLs. Problems reading the config are listed with `!`.
-- On a pod: the routes of its Traefik members, then its **members** (name, state, description, image). On a Traefik container: its own routes. On any other container: the routes whose backend it serves (`routes to <name>`).
+- On a pod: the routes of its Traefik members, then its **members** (name, state, CPU, memory, disk, description, image). On a Traefik container: its own routes. On any other container: the routes whose backend it serves (`routes to <name>`).
 - **Ports:** every published port with its URL and listener, as in the details. For a container without routes this is the main content.
 
 | Key / mouse | Action |
@@ -200,6 +221,7 @@ The demo units have no `[Install]` section, so they never start on login; use `s
 - **Data:** podmanTUI shells out to the Podman CLI with JSON output (`podman pod ps --format json`, `podman ps -a --format json`) every refresh interval. It uses no Podman Go bindings, which need cgo and would break the static build. Ports published on a pod are shown on the pod row.
 - **Which container serves a pod port:** Podman publishes a pod's ports on its infra container, so `podman ps` doesn't say which member listens. podmanTUI reads the pod's socket table from `/proc/<pid>/net/{tcp,tcp6,udp,udp6}` of a member (all members share the network namespace). It then matches the listening socket inodes against the `/proc/<pid>/fd` links of each member's processes (from the container's `cgroup.procs`). For containers that run as root inside the container this needs no extra Podman calls, because their processes run under your own UID. Containers that run as a non-root user (for example MariaDB or a `USER app` image) map to subordinate UIDs on the host, and the kernel won't let you read their `/proc/<pid>/fd`. For those pods podmanTUI re-runs the lookup as `podman unshare podmantui __podmantui-owners name=pid …`, which is root inside your rootless user namespace, and caches the result until the pod's processes or listening ports change. If the listener still can't be found (for example the container is stopped), the port shows `?`.
 - **Reverse-proxy routes:** for a running Traefik container podmanTUI reads its static and dynamic configuration through `/proc/<pid>/root` with Go's `os.Root`, so symlinks inside the container can't escape to host files. When Traefik runs as a non-root user and its files aren't readable that way, it falls back to `podman unshare`. It understands the file provider (YAML), the CLI flags and `traefik.*` container labels. TOML config, Go templates and the Kubernetes/Consul providers aren't supported; TOML files and templates it finds are listed with `!` in the info view. Traefik's live API isn't used, because it is normally behind authentication. A route's backend on `127.0.0.1` is matched to the pod member listening on that port; any other backend host is matched to a container name.
+- **Resource usage:** every refresh runs `podman stats --no-stream`. CPU is the delta of the container's CPU time between two refreshes divided by the time between them, in percent of one core; the first refresh has no previous sample, so it shows the average since the container started (marked `avg`). Block I/O and network rates are deltas the same way. Disk use comes from `podman ps --size` (the writable layer and image + writable layer), `podman inspect` (which named volumes a container mounts) and `podman system df -v` (volume sizes and the storage totals). That scan is slow on large stores, so it runs in the background about every 60 s and the last result is shown meanwhile. The host filesystem size comes from `statfs` on Podman's graph root.
 - **Descriptions:** from `systemctl --user show -p Description <unit>` for Quadlet-managed pods and containers, else from the OCI image labels `org.opencontainers.image.title` and `org.opencontainers.image.description`.
 - **Quadlet awareness:** containers started by Quadlet carry the `PODMAN_SYSTEMD_UNIT` label. For those, start/stop/restart run `systemctl --user <verb> <unit>`; everything else uses `podman [pod] start|stop|restart`.
 - **HTTP probe:** a small worker pool tries `GET http://` and then `https://` (certificate not verified) on each port with a 1 s timeout and caches the result for 30 s. Ports that answer HTTP(S) are frontends; open ports that do not are `TCP`.

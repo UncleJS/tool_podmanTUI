@@ -54,6 +54,10 @@ type Row struct {
 	Last      bool // last member of its pod (draws └─)
 	Members   int  // pods: number of member containers
 	Collapsed bool // pods: members are hidden
+	// Stats and Disk are the resource usage (the pod's sums on pod rows);
+	// nil when there is no data.
+	Stats *podman.Stats
+	Disk  *podman.DiskUsage
 }
 
 // PortKey is the key of p in Pod.Owners, e.g. "tcp/80".
@@ -94,6 +98,9 @@ func (r Row) KindLabel() string {
 type Filter struct {
 	All   bool   // false: running only
 	Query string // case-insensitive substring of name/image/pod name
+	// Sort orders the pods, the members within each pod and the standalone
+	// containers (SortName keeps the snapshot's name order).
+	Sort SortBy
 }
 
 // PodRunning reports whether a pod counts as running (status not Exited/Created/Stopped).
@@ -128,13 +135,13 @@ func containerMatches(c podman.Container, q string) bool {
 func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) []Row {
 	q := strings.ToLower(strings.TrimSpace(f.Query))
 	var rows []Row
-	for _, p := range s.Pods {
+	for _, p := range sortPods(s.Pods, f.Sort) {
 		if !f.All && !PodRunning(p.Status) {
 			continue
 		}
 		podHit := q == "" || strings.Contains(strings.ToLower(p.Name), q)
 		var members []podman.Container
-		for _, c := range p.Containers {
+		for _, c := range sortContainers(p.Containers, f.Sort) {
 			if c.IsInfra {
 				continue
 			}
@@ -155,7 +162,7 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 		rows = append(rows, Row{
 			Kind: RowPod, ID: p.ID, Name: p.Name, State: p.Status, Unit: p.Unit,
 			Description: p.Description, Created: p.Created, Labels: p.Labels, Ports: p.Ports, LinkPorts: p.Ports,
-			Owners: p.Owners, Members: total, Collapsed: hide,
+			Owners: p.Owners, Members: total, Collapsed: hide, Stats: p.Stats, Disk: p.Disk,
 		})
 		if hide {
 			continue
@@ -165,11 +172,11 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 				Kind: RowMember, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status,
 				Image: c.Image, Unit: c.Unit, PodID: p.ID, PodName: p.Name,
 				Description: ContainerDescription(c), Created: c.Created, Labels: c.Labels, LinkPorts: p.Ports, Owners: p.Owners,
-				Last: i == len(members)-1,
+				Last: i == len(members)-1, Stats: c.Stats, Disk: c.Disk,
 			})
 		}
 	}
-	for _, c := range s.Standalone {
+	for _, c := range sortContainers(s.Standalone, f.Sort) {
 		if c.IsInfra {
 			continue
 		}
@@ -183,6 +190,7 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 			Kind: RowContainer, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status,
 			Image: c.Image, Unit: c.Unit, Created: c.Created, Labels: c.Labels,
 			Description: ContainerDescription(c), Ports: c.Ports, LinkPorts: c.Ports,
+			Stats: c.Stats, Disk: c.Disk,
 		})
 	}
 	return rows

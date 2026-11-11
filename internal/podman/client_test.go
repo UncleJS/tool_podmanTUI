@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,36 +19,88 @@ import (
 )
 
 type fakeRunner struct {
+	mu   sync.Mutex
 	out  map[string][]byte
+	errs map[string]error // per command, checked after err
 	err  error
 	seen []string
 }
 
 func (f *fakeRunner) Run(_ context.Context, args ...string) ([]byte, error) {
 	key := strings.Join(args, " ")
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.seen = append(f.seen, key)
 	if f.err != nil {
 		return nil, f.err
 	}
+	if err := f.errs[key]; err != nil {
+		return nil, err
+	}
 	return f.out[key], nil
 }
 
+// set replaces the output of a command.
+func (f *fakeRunner) set(key string, out []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.out[key] = out
+}
+
+// fail makes a command fail (nil: succeed again).
+func (f *fakeRunner) fail(key string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.errs == nil {
+		f.errs = make(map[string]error)
+	}
+	f.errs[key] = err
+}
+
+// count returns how often a command ran.
+func (f *fakeRunner) count(key string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, s := range f.seen {
+		if s == key {
+			n++
+		}
+	}
+	return n
+}
+
 const (
-	podCmd = "pod ps --format json"
-	psCmd  = "ps -a --pod --format json"
+	podCmd     = "pod ps --format json"
+	psCmd      = "ps -a --pod --format json"
+	statsCmd   = "stats --no-stream --format {{json .}}"
+	psSizeCmd  = "ps -a --size --format json"
+	inspectCmd = "inspect --type container --format " + inspectVolumesFormat + " infra1 db1 app1 solo1 solo2"
+	dfvCmd     = "system df -v"
+	dfCmd      = "system df --format json"
+	infoCmd    = "info --format {{.Store.GraphRoot}}"
 )
 
 func fixtures(t *testing.T) *fakeRunner {
 	t.Helper()
-	pod, err := os.ReadFile("testdata/pod_ps.json")
-	if err != nil {
-		t.Fatal(err)
+	files := map[string]string{
+		podCmd:     "pod_ps.json",
+		psCmd:      "ps.json",
+		statsCmd:   "stats.jsonl",
+		psSizeCmd:  "ps_size.json",
+		inspectCmd: "inspect_volumes.txt",
+		dfvCmd:     "system_df_v.txt",
+		dfCmd:      "system_df.json",
 	}
-	ps, err := os.ReadFile("testdata/ps.json")
-	if err != nil {
-		t.Fatal(err)
+	out := map[string][]byte{infoCmd: []byte("/nonexistent/podmantui-test/storage\n")}
+	for cmd, name := range files {
+		b, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[cmd] = b
 	}
-	return &fakeRunner{out: map[string][]byte{podCmd: pod, psCmd: ps}}
+	return &fakeRunner{out: out}
 }
 
 func names(cs []Container) []string {
@@ -64,7 +117,8 @@ func TestSnapshotFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(r.seen, []string{podCmd, psCmd}) {
+	wantCmds := []string{podCmd, psCmd, statsCmd, psSizeCmd, inspectCmd, dfvCmd, dfCmd, infoCmd}
+	if !reflect.DeepEqual(r.seen, wantCmds) {
 		t.Fatalf("commands = %q", r.seen)
 	}
 	if snap.Taken.IsZero() {

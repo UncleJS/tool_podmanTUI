@@ -1,0 +1,7 @@
+[
+  {"Id": "infra1", "Names": ["web-infra"], "IsInfra": true, "State": "running", "Size": {"rootFsSize": 0, "rwSize": 0}},
+  {"Id": "db1", "Names": ["web-db"], "IsInfra": false, "State": "running", "Size": {"rootFsSize": 339333817, "rwSize": 12048}},
+  {"Id": "app1", "Names": ["web-app"], "IsInfra": false, "State": "running", "Size": {"rootFsSize": 224893088, "rwSize": 106503599}},
+  {"Id": "solo1", "Names": ["zeta"], "IsInfra": false, "State": "running", "Size": {"rootFsSize": 141412531, "rwSize": 1240420}},
+  {"Id": "solo2", "Names": ["beta"], "IsInfra": false, "State": "exited", "Size": null}
+]
