@@ -65,6 +65,7 @@ const (
 	modeConfirm
 	modePicker
 	modeLogs
+	modeInfo
 )
 
 const (
@@ -133,6 +134,19 @@ type Model struct {
 	logCancel context.CancelFunc
 	logEnded  bool
 	logFollow bool
+
+	// Info view: the row it describes (by key, refreshed from each
+	// snapshot), its lines, the selected line (index and key, so the
+	// selection survives refreshes), the scroll offset and, from the last
+	// View, the content line on each body screen line (-1 for none).
+	ikey       infoKeys
+	infoKey    string
+	infoRow    Row
+	infoLines  []infoLine
+	infoCur    int
+	infoSelKey string
+	infoOffset int
+	infoHits   []int
 }
 
 // New builds a Model from cfg.
@@ -159,6 +173,7 @@ func New(cfg Config) *Model {
 		cfg:      cfg,
 		keys:     defaultKeys(),
 		lkey:     defaultLogKeys(),
+		ikey:     defaultInfoKeys(),
 		help:     h,
 		filter:   Filter{All: cfg.ShowAll},
 		hostMode: cfg.HostMode,
@@ -393,6 +408,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.help.Width = msg.Width
 		m.resizeLogs()
+		if m.mode == modeInfo {
+			m.rebuildInfo()
+			m.infoEnsureVisible()
+		}
 		return m, nil
 
 	case tickMsg:
@@ -413,10 +432,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastFetch = m.cfg.Now()
 		}
 		m.rebuild()
+		if m.mode == modeInfo {
+			m.rebuildInfo()
+		}
 		return m, m.probe()
 
 	case probeMsg:
 		m.probing = false
+		if m.mode == modeInfo {
+			m.rebuildInfo() // probe results can change URL schemes
+		}
 		return m, nil
 
 	case actionMsg:
@@ -482,6 +507,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.keyPicker(msg)
 	case modeLogs:
 		return m.keyLogs(msg)
+	case modeInfo:
+		return m.keyInfo(msg)
 	}
 	return m.keyList(msg)
 }
@@ -539,6 +566,8 @@ func (m *Model) keyList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.askConfirm(actions.VerbRestart)
 	case key.Matches(msg, k.Logs):
 		return m, m.openLogs()
+	case key.Matches(msg, k.Info):
+		m.openInfo()
 	case key.Matches(msg, k.Host):
 		m.hostMode = m.hostMode.Next()
 		m.setStatus("URL host: "+m.hostLabel(), false)
@@ -730,6 +759,9 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.logView, cmd = m.logView.Update(msg)
 		m.logFollow = m.logView.AtBottom()
 		return m, cmd
+	}
+	if m.mode == modeInfo {
+		return m.mouseInfo(msg)
 	}
 	if m.mode != modeList && m.mode != modePicker {
 		return m, nil

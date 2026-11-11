@@ -7,6 +7,8 @@ package podman
 import (
 	"context"
 	"time"
+
+	"github.com/UncleJS/podmanTUI/internal/traefik"
 )
 
 // SystemdUnitLabel is set by Quadlet/podman-generate-systemd on managed objects.
@@ -34,20 +36,29 @@ type Container struct {
 	Ports   []Port
 	Labels  map[string]string
 	Created time.Time
-	Unit    string // systemd --user unit from SystemdUnitLabel, "" if none
+	Unit    string   // systemd --user unit from SystemdUnitLabel, "" if none
+	Command []string // container command arguments (podman ps "Command")
+	// Description is the systemd unit's Description= ("" when unknown or
+	// equal to the unit name).
+	Description string
+	// Traefik is the routing configuration read from a running Traefik
+	// container, nil for other containers.
+	Traefik *traefik.Config
 }
 
 // Pod is a pod with its member containers (infra container excluded from Containers).
 type Pod struct {
-	ID         string
-	Name       string
-	Status     string // Running, Exited, Degraded, ...
-	InfraID    string
-	Labels     map[string]string
-	Created    time.Time
-	Unit       string // systemd --user unit, "" if none
-	Ports      []Port // deduplicated ports published by the pod
-	Containers []Container
+	ID      string
+	Name    string
+	Status  string // Running, Exited, Degraded, ...
+	InfraID string
+	Labels  map[string]string
+	Created time.Time
+	Unit    string // systemd --user unit, "" if none
+	// Description is the pod unit's Description= ("" when unknown).
+	Description string
+	Ports       []Port // deduplicated ports published by the pod
+	Containers  []Container
 	// Owners maps "<proto>/<containerPort>" (lowercase proto, e.g. "tcp/80",
 	// "udp/53") to the name of the member container listening on that port,
 	// several names joined with ", " in sorted order. Detected from /proc;

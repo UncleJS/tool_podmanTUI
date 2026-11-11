@@ -42,11 +42,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == procnet.HelperArg {
 		os.Exit(procnet.HelperMain(os.Args[2:], os.Stdout))
 	}
+	if len(os.Args) > 1 && os.Args[1] == podman.TraefikHelperArg {
+		os.Exit(podman.TraefikHelperMain(os.Args[2:], os.Stdout))
+	}
 
 	interval := flag.Duration("interval", 2*time.Second, "refresh interval")
 	all := flag.Bool("all", false, "show all pods/containers, not only running ones")
 	host := flag.String("host", "localhost", "URL host: localhost, lan or hostname")
-	collapsed := flag.Bool("collapsed", false, "start with all pods collapsed")
+	collapsed := flag.Bool("collapsed", true, "start with all pods collapsed (--collapsed=false starts expanded)")
 	noMouse := flag.Bool("no-mouse", false, "do not capture the mouse (keeps the terminal's own selection and link clicks)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Usage = func() {
@@ -76,7 +79,7 @@ func main() {
 
 	exe := actions.New()
 	exe.Podman = bin
-	client := podman.NewClient(podman.ExecRunner{Bin: bin})
+	client := podman.NewClient(podman.ExecRunner{Bin: bin}).WithUnitDescriber(podman.SystemctlDescriber)
 	if self, err := os.Executable(); err == nil {
 		client.WithUnshareHelper(self)
 	}

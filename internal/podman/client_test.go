@@ -6,6 +6,7 @@ package podman
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -102,12 +103,18 @@ func TestSnapshotFixtures(t *testing.T) {
 	if !db.Created.Equal(time.Unix(1794351151, 0)) {
 		t.Errorf("db.Created = %v", db.Created)
 	}
+	if got := db.Command; !reflect.DeepEqual(got, []string{"mariadbd"}) {
+		t.Errorf("db.Command = %q", got)
+	}
+	if got := web.Containers[0].Command; !reflect.DeepEqual(got, []string{"--configFile=/etc/traefik/traefik.yml"}) {
+		t.Errorf("web-app.Command = %q", got)
+	}
 
 	if got := names(snap.Standalone); !reflect.DeepEqual(got, []string{"beta", "gamma", "zeta"}) {
 		t.Fatalf("standalone = %v", got)
 	}
 	beta, gamma, zeta := snap.Standalone[0], snap.Standalone[1], snap.Standalone[2]
-	if beta.Ports != nil || beta.State != "exited" {
+	if beta.Ports != nil || beta.State != "exited" || beta.Command != nil {
 		t.Errorf("beta = %+v", beta)
 	}
 	if gamma.PodName != "missing" || gamma.Labels != nil || gamma.Unit != "" {
@@ -198,6 +205,7 @@ func TestSnapshotOwnersUnshareHelper(t *testing.T) {
 	listening := []string{"tcp/80", "tcp/9000"}
 	calls := 0
 	c := NewClient(r).WithUnshareHelper("/usr/bin/podmantui")
+	c.openRoot = func(string) (*os.Root, error) { return nil, fs.ErrNotExist } // no Traefik helper runs
 	c.lookup = func(_, _ string, members []procnet.Member) procnet.Result {
 		calls++
 		if len(members) == 2 { // pod "web"

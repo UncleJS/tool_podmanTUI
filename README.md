@@ -15,6 +15,7 @@ A terminal UI that lists your rootless Podman pods and containers and turns thei
 - [Usage](#usage)
   - [Keybindings](#keybindings)
   - [Mouse](#mouse)
+  - [Info view](#info-view)
   - [Flags](#flags)
 - [Scripts](#scripts)
   - [Uninstall flags](#uninstall-flags)
@@ -26,7 +27,9 @@ A terminal UI that lists your rootless Podman pods and containers and turns thei
 ## Features
 
 - Tree view of pods with their member containers nested, plus standalone containers, with state, image, ports and creation time (`yyyy-MM-dd HH:mm:ss`, local time).
-- Collapsible pods (`space`, `←` / `→`, `-` / `+` for all, or click the `▾` / `▸` marker) to keep long lists short.
+- Collapsible pods (`space`, `←` / `→`, `-` / `+` for all, or click the `▾` / `▸` marker) to keep long lists short. Pods start collapsed (`--collapsed=false` starts expanded).
+- Reverse-proxy routes: when a port belongs to a Traefik container, the details say what it does (`traefik websecure · https · 17 routes (i)`, or `traefik web → https :39043` when its plain HTTP only redirects), and the info view (`i`) lists every route split into plain HTTP and TLS: path or host, service, `[login]` / `[ip …]` / `[blocked]` badges, backend, the container that serves it and its description.
+- Descriptions: each pod and container shows its systemd unit `Description=`, or else the OCI image title and description labels.
 - Mouse support: click to select, double-click to open a URL or fold a pod, scroll with the wheel, click a URL in the details to open it.
 - One URL per published TCP port (port ranges expanded); UDP ports are listed without a link.
 - Pod URLs name the member container that listens on each port (for example `→ 80/tcp  podmantui-demo-web`), detected from `/proc`; `?` when no listener was found.
@@ -91,6 +94,7 @@ Optionally install and start the demo pod first (`scripts/install.sh --demo`, th
 | `x` | Stop the pod / container (asks for confirmation) |
 | `R` | Restart the pod / container (asks for confirmation) |
 | `l` | Show logs |
+| `i` | Info view: description, proxy routes, members and ports of the selected pod / container |
 | `h` | Cycle the URL host: localhost, LAN IP, hostname |
 | `a` | Toggle running-only / all |
 | `/` | Filter |
@@ -115,6 +119,30 @@ While a filter is set, pods stay expanded so matching containers are never hidde
 
 While podmanTUI captures the mouse, the terminal's own text selection and Ctrl-click on links need `Shift` held in most terminals. Press `m` to hand the mouse back to the terminal (and again to take it back), or start with `--no-mouse`.
 
+### Info view
+
+Press `i` on a pod or container to open a full-screen, scrollable view of it. It updates on every refresh and keeps the selected line.
+
+- **Header:** kind and name, description, state, unit and ID (image for containers).
+- **Routes**, for each running Traefik container, sorted by port. Traefik serves TLS routers over TLS and the others over plain HTTP on the same port, so each entrypoint is split into a plain block (`http://…`) and a TLS block (`https://…`, marked `(TLS)` when the port has both). The block header is the URL that reaches it from this host (the published host port, so `39043` → `https://127.0.0.1:39043/` when the port is pinned to `127.0.0.1`) and the entrypoint name, plus an entrypoint-wide redirect such as `→ https :39043`. When two entrypoints carry exactly the same TLS routes (routers on both `web` and `websecure`), they are listed once, under the entrypoint that has no plain routes (else `websecure`, else the lowest port), and the other shows a single line such as `https://127.0.0.1:39080/  web (TLS)  same 17 routes as websecure`. Under each header, one line per route, highest priority first:
+  - the path (or `host <name>` for a `Host()` rule that needs DNS);
+  - the service: `traefik dashboard`, `traefik noop`, or `→ … (redirect)` for redirect-only routes. A redirectRegex replacement drops its leading `${1}` (the original scheme and host) and shows other captures as `…`, so `${1}/idp/if/user/` reads `→ /idp/if/user/ (redirect)`;
+  - access badges: `[login]` when a forwardAuth/basicAuth/digestAuth middleware applies, `[ip 10.0.0.0/8,192.168.0.0/16]` for an ipAllowList, or `[blocked]` when the list admits nobody (`255.255.255.255/32`, `0.0.0.0/32`);
+  - the backend `host:port`, the container that listens on it, `(needs DNS)` where it applies, and that container's description.
+
+  Entrypoints that aren't published show `:port/tcp · not published` and have no URLs. Problems reading the config are listed with `!`.
+- On a pod: the routes of its Traefik members, then its **members** (name, state, description, image). On a Traefik container: its own routes. On any other container: the routes whose backend it serves (`routes to <name>`).
+- **Ports:** every published port with its URL and listener, as in the details. For a container without routes this is the main content.
+
+| Key / mouse | Action |
+|-------------|--------|
+| `↑` / `↓`, `k` / `j`, wheel | Move between URL lines (entrypoints, routes, ports) |
+| `pgup` / `pgdn`, `home` / `end` | Scroll a page, jump to the top / bottom |
+| `enter` / `o` | Open the selected URL |
+| `y` | Copy the selected URL (OSC 52) |
+| Click a URL line | Select it; click it again (or double-click) to open it |
+| `esc` / `q` / `i` | Back to the list |
+
 ### Flags
 
 | Flag | Default | Description |
@@ -122,7 +150,7 @@ While podmanTUI captures the mouse, the terminal's own text selection and Ctrl-c
 | `--interval` | `2s` | Refresh interval |
 | `--all` | off | Show stopped pods and containers too |
 | `--host` | `localhost` | URL host: `localhost`, `lan` or `hostname` |
-| `--collapsed` | off | Start with all pods collapsed |
+| `--collapsed` | on | Start with all pods collapsed; `--collapsed=false` starts expanded |
 | `--no-mouse` | off | Don't capture the mouse |
 | `--version` | | Print the version and exit |
 
@@ -171,6 +199,8 @@ The demo units have no `[Install]` section, so they never start on login; use `s
 
 - **Data:** podmanTUI shells out to the Podman CLI with JSON output (`podman pod ps --format json`, `podman ps -a --format json`) every refresh interval. It uses no Podman Go bindings, which need cgo and would break the static build. Ports published on a pod are shown on the pod row.
 - **Which container serves a pod port:** Podman publishes a pod's ports on its infra container, so `podman ps` doesn't say which member listens. podmanTUI reads the pod's socket table from `/proc/<pid>/net/{tcp,tcp6,udp,udp6}` of a member (all members share the network namespace). It then matches the listening socket inodes against the `/proc/<pid>/fd` links of each member's processes (from the container's `cgroup.procs`). For containers that run as root inside the container this needs no extra Podman calls, because their processes run under your own UID. Containers that run as a non-root user (for example MariaDB or a `USER app` image) map to subordinate UIDs on the host, and the kernel won't let you read their `/proc/<pid>/fd`. For those pods podmanTUI re-runs the lookup as `podman unshare podmantui __podmantui-owners name=pid …`, which is root inside your rootless user namespace, and caches the result until the pod's processes or listening ports change. If the listener still can't be found (for example the container is stopped), the port shows `?`.
+- **Reverse-proxy routes:** for a running Traefik container podmanTUI reads its static and dynamic configuration through `/proc/<pid>/root` with Go's `os.Root`, so symlinks inside the container can't escape to host files. When Traefik runs as a non-root user and its files aren't readable that way, it falls back to `podman unshare`. It understands the file provider (YAML), the CLI flags and `traefik.*` container labels. TOML config, Go templates and the Kubernetes/Consul providers aren't supported; TOML files and templates it finds are listed with `!` in the info view. Traefik's live API isn't used, because it is normally behind authentication. A route's backend on `127.0.0.1` is matched to the pod member listening on that port; any other backend host is matched to a container name.
+- **Descriptions:** from `systemctl --user show -p Description <unit>` for Quadlet-managed pods and containers, else from the OCI image labels `org.opencontainers.image.title` and `org.opencontainers.image.description`.
 - **Quadlet awareness:** containers started by Quadlet carry the `PODMAN_SYSTEMD_UNIT` label. For those, start/stop/restart run `systemctl --user <verb> <unit>`; everything else uses `podman [pod] start|stop|restart`.
 - **HTTP probe:** a small worker pool tries `GET http://` and then `https://` (certificate not verified) on each port with a 1 s timeout and caches the result for 30 s. Ports that answer HTTP(S) are frontends; open ports that do not are `TCP`.
 - **Host binary built in a container:** the TUI has to run as you, on the host, to drive your rootless Podman and systemd user session and to open your browser. Running it in a container would need the Podman socket and host paths mounted in. So the `Containerfile` builds a static binary (`CGO_ENABLED=0`, `scratch` final stage) and `scripts/build.sh` copies it to `~/.local/bin`. No Go toolchain touches the host.

@@ -40,6 +40,9 @@ type Row struct {
 	PodName string
 	Created time.Time
 	Labels  map[string]string
+	// Description is the systemd unit's Description= or, for containers
+	// without one, the OCI image title/description ("" when none).
+	Description string
 	// Ports are shown in the Ports column (nil for pod members).
 	Ports []podman.Port
 	// LinkPorts are used for opening/copying and the detail pane; for a pod
@@ -151,7 +154,7 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 		hide := q == "" && total > 0 && collapsed != nil && collapsed(p.ID)
 		rows = append(rows, Row{
 			Kind: RowPod, ID: p.ID, Name: p.Name, State: p.Status, Unit: p.Unit,
-			Created: p.Created, Labels: p.Labels, Ports: p.Ports, LinkPorts: p.Ports,
+			Description: p.Description, Created: p.Created, Labels: p.Labels, Ports: p.Ports, LinkPorts: p.Ports,
 			Owners: p.Owners, Members: total, Collapsed: hide,
 		})
 		if hide {
@@ -161,7 +164,7 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 			rows = append(rows, Row{
 				Kind: RowMember, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status,
 				Image: c.Image, Unit: c.Unit, PodID: p.ID, PodName: p.Name,
-				Created: c.Created, Labels: c.Labels, LinkPorts: p.Ports, Owners: p.Owners,
+				Description: ContainerDescription(c), Created: c.Created, Labels: c.Labels, LinkPorts: p.Ports, Owners: p.Owners,
 				Last: i == len(members)-1,
 			})
 		}
@@ -179,10 +182,39 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 		rows = append(rows, Row{
 			Kind: RowContainer, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status,
 			Image: c.Image, Unit: c.Unit, Created: c.Created, Labels: c.Labels,
-			Ports: c.Ports, LinkPorts: c.Ports,
+			Description: ContainerDescription(c), Ports: c.Ports, LinkPorts: c.Ports,
 		})
 	}
 	return rows
+}
+
+// OCI image labels used for descriptions.
+const (
+	labelTitle       = "org.opencontainers.image.title"
+	labelDescription = "org.opencontainers.image.description"
+)
+
+// ContainerDescription is the unit's Description=, else the OCI image
+// description from labels (see OCIDescription).
+func ContainerDescription(c podman.Container) string {
+	if d := strings.TrimSpace(c.Description); d != "" {
+		return d
+	}
+	return OCIDescription(c.Labels)
+}
+
+// OCIDescription is "title: description" from the OCI image labels, or the
+// one that is set (just the title when both are equal).
+func OCIDescription(labels map[string]string) string {
+	title := oneLine(labels[labelTitle])
+	desc := oneLine(labels[labelDescription])
+	switch {
+	case title == "":
+		return desc
+	case desc == "" || strings.EqualFold(title, desc):
+		return title
+	}
+	return title + ": " + desc
 }
 
 // FindRow returns the index of the row with key, or fallback clamped to the

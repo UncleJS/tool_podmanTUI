@@ -9,7 +9,7 @@ import "github.com/charmbracelet/bubbles/key"
 type keyMap struct {
 	Up, Down, PageUp, PageDown, Home, End key.Binding
 	Open, Copy                            key.Binding
-	Start, Stop, Restart, Logs            key.Binding
+	Start, Stop, Restart, Logs, Info      key.Binding
 	Host, All, Filter, Clear, Refresh     key.Binding
 	Toggle, Collapse, Expand              key.Binding
 	CollapseAll, ExpandAll                key.Binding
@@ -31,6 +31,7 @@ func defaultKeys() keyMap {
 		Stop:     key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "stop")),
 		Restart:  key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "restart")),
 		Logs:     key.NewBinding(key.WithKeys("l"), key.WithHelp("l", "logs")),
+		Info:     key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "info/routes")),
 		Host:     key.NewBinding(key.WithKeys("h"), key.WithHelp("h", "host mode")),
 		All:      key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "running/all")),
 		Filter:   key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
@@ -55,14 +56,14 @@ func defaultKeys() keyMap {
 
 // ShortHelp is the one-line help.
 func (k keyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Toggle, k.Open, k.Copy, k.Logs, k.Stop, k.Host, k.All, k.Filter, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.Toggle, k.Open, k.Copy, k.Info, k.Logs, k.Stop, k.Host, k.All, k.Filter, k.Help, k.Quit}
 }
 
 // FullHelp is the expanded help.
 func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.PageUp, k.PageDown, k.Home, k.End},
-		{k.Open, k.Copy, k.Logs, k.Refresh},
+		{k.Open, k.Copy, k.Info, k.Logs, k.Refresh},
 		{k.Start, k.Stop, k.Restart},
 		{k.Toggle, k.Collapse, k.Expand, k.CollapseAll, k.ExpandAll},
 		{k.Host, k.All, k.Filter, k.Clear},
@@ -88,3 +89,27 @@ func defaultLogKeys() logKeys {
 func (k logKeys) ShortHelp() []key.Binding { return []key.Binding{k.Scroll, k.Follow, k.Back, k.Quit} }
 
 func (k logKeys) FullHelp() [][]key.Binding { return [][]key.Binding{k.ShortHelp()} }
+
+// infoKeys are the bindings of the info/routes view.
+type infoKeys struct {
+	Up, Down, PageUp, PageDown, Home, End key.Binding
+	Open, Copy, Back                      key.Binding
+}
+
+func defaultInfoKeys() infoKeys {
+	return infoKeys{
+		Up:       key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑↓", "select")),
+		Down:     key.NewBinding(key.WithKeys("down", "j")),
+		PageUp:   key.NewBinding(key.WithKeys("pgup", "ctrl+b")),
+		PageDown: key.NewBinding(key.WithKeys("pgdown", "ctrl+f")),
+		Home:     key.NewBinding(key.WithKeys("home", "g")),
+		End:      key.NewBinding(key.WithKeys("end", "G")),
+		Open:     key.NewBinding(key.WithKeys("enter", "o"), key.WithHelp("enter/o", "open")),
+		Copy:     key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy")),
+		Back:     key.NewBinding(key.WithKeys("esc", "q", "i"), key.WithHelp("esc", "back")),
+	}
+}
+
+func (k infoKeys) ShortHelp() []key.Binding { return []key.Binding{k.Up, k.Open, k.Copy, k.Back} }
+
+func (k infoKeys) FullHelp() [][]key.Binding { return [][]key.Binding{k.ShortHelp()} }

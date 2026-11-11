@@ -55,6 +55,8 @@ type layout struct {
 const (
 	cursorW = 2
 	gap     = 1
+	// maxDescW caps a description in the detail headline.
+	maxDescW = 60
 )
 
 func computeLayout(width int) layout {
@@ -195,8 +197,11 @@ func (m *Model) hostLabel() string {
 
 // View renders the UI.
 func (m *Model) View() string {
-	if m.mode == modeLogs {
+	switch m.mode {
+	case modeLogs:
 		return m.viewLogs()
+	case modeInfo:
+		return m.viewInfo()
 	}
 	w := max(m.width, 20)
 	var out []string
@@ -451,6 +456,9 @@ func (m *Model) linkLine(l LinkInfo, w int, self string) string {
 		st = st.Bold(true)
 	}
 	s := OSC8(l.URL, st.Render(text)) + "  " + badgeStyled(l) + "  " + styleDim.Render(target) + owner
+	if sum := TraefikSummary(m.snap, l); sum != "" {
+		s += "  " + styleDim.Render(sum)
+	}
 	if l.Pinned {
 		s += "  " + styleDim.Render("(pinned to "+strings.Trim(l.Host, "[]")+")")
 	}
@@ -472,6 +480,9 @@ func (m *Model) detailLines(r Row, w int, self string) ([]string, map[int]LinkIn
 		unit = "none (podman)"
 	}
 	info = append(info, "unit "+unit)
+	if r.Description != "" {
+		info = append(info, styleText.Bold(true).Render(ansi.Truncate(r.Description, maxDescW, "…")))
+	}
 	if r.Kind != RowPod && r.Image != "" {
 		info = append(info, "image "+r.Image)
 	}

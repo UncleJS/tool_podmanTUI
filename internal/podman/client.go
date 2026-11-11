@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/UncleJS/podmanTUI/internal/procnet"
+	"github.com/UncleJS/podmanTUI/internal/traefik"
 )
 
 // ExecRunner runs the podman binary via os/exec.
@@ -56,6 +59,19 @@ type Client struct {
 
 	mu         sync.Mutex
 	ownerCache map[string]ownerEntry // pod ID -> last helper result
+
+	// Traefik config discovery (see traefik_fill.go).
+	openRoot      func(dir string) (*os.Root, error)
+	discoverFiles func(fsys fs.FS, args []string) traefik.Config
+	addLabels     func(cfg *traefik.Config, labelled []traefik.Labelled)
+	traefikMu     sync.Mutex
+	traefikCache  map[string]traefikEntry // container ID -> files config
+
+	// systemd unit descriptions (see units.go).
+	describe UnitDescriber
+	unitMu   sync.Mutex
+	unitDesc map[string]string // unit -> cleaned description ("" if none)
+	unitsAt  time.Time         // last full refresh
 }
 
 // ownerEntry caches a helper lookup, valid while the pod's member PIDs and
@@ -70,7 +86,10 @@ func NewClient(r Runner) *Client {
 	if r == nil {
 		r = ExecRunner{}
 	}
-	return &Client{r: r, now: time.Now, procRoot: "/proc", cgroupRoot: "/sys/fs/cgroup", lookup: procnet.Lookup}
+	return &Client{
+		r: r, now: time.Now, procRoot: "/proc", cgroupRoot: "/sys/fs/cgroup", lookup: procnet.Lookup,
+		openRoot: os.OpenRoot, discoverFiles: traefikDiscover, addLabels: (*traefik.Config).AddLabels,
+	}
 }
 
 // WithUnshareHelper enables the `podman unshare` fallback for port owner
@@ -102,6 +121,7 @@ type psEntry struct {
 	Labels  map[string]string `json:"Labels"`
 	Created int64             `json:"Created"`
 	Ports   []psPort          `json:"Ports"`
+	Command []string          `json:"Command"`
 }
 
 type podEntry struct {
@@ -128,6 +148,8 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	c.fillOwners(ctx, snap.Pods)
+	c.fillTraefik(ctx, &snap)
+	c.fillDescriptions(ctx, &snap)
 	return snap, nil
 }
 
@@ -298,6 +320,7 @@ func toContainer(e psEntry) Container {
 		Labels:  e.Labels,
 		Created: created,
 		Unit:    e.Labels[SystemdUnitLabel],
+		Command: e.Command,
 	}
 }
 
