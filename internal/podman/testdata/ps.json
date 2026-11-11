@@ -6,7 +6,7 @@
       {"host_ip": "", "container_port": 80, "host_port": 8080, "range": 1, "protocol": "tcp"},
       {"host_ip": "127.0.0.1", "container_port": 9000, "host_port": 9000, "range": 3, "protocol": "tcp"}
     ],
-    "State": "running", "Status": "Up 8 hours", "Created": 1794351150
+    "State": "running", "Status": "Up 8 hours", "Created": 1794351150, "Pid": 31000
   },
   {
     "Id": "db1", "Names": ["web-db"], "Image": "docker.io/library/mariadb:11.8", "IsInfra": false,
@@ -15,7 +15,7 @@
       {"host_ip": "127.0.0.1", "container_port": 9000, "host_port": 9000, "range": 3, "protocol": "tcp"},
       {"host_ip": "", "container_port": 80, "host_port": 8080, "range": 1, "protocol": "tcp"}
     ],
-    "State": "running", "Status": "Up 8 hours", "Created": 1794351151
+    "State": "running", "Status": "Up 8 hours", "Created": 1794351151, "Pid": 31001
   },
   {
     "Id": "app1", "Names": ["web-app"], "Image": "localhost/app:latest", "IsInfra": false,
@@ -24,7 +24,7 @@
       {"host_ip": "", "container_port": 80, "host_port": 8080, "range": 1, "protocol": "tcp"},
       {"host_ip": "127.0.0.1", "container_port": 9000, "host_port": 9000, "range": 3, "protocol": "tcp"}
     ],
-    "State": "running", "Status": "Up 8 hours", "Created": 1794351152
+    "State": "running", "Status": "Up 8 hours", "Created": 1794351152, "Pid": 31002
   },
   {
     "Id": "solo1", "Names": ["zeta"], "Image": "docker.io/library/nginx:1", "IsInfra": false,
@@ -33,12 +33,12 @@
       {"host_ip": "", "container_port": 53, "host_port": 5353, "range": 1, "protocol": "udp"},
       {"host_ip": "", "container_port": 80, "host_port": 3000, "range": 1, "protocol": ""}
     ],
-    "State": "running", "Status": "Up 1 hour", "Created": 1794351153
+    "State": "running", "Status": "Up 1 hour", "Created": 1794351153, "Pid": 31003
   },
   {
     "Id": "solo2", "Names": ["beta"], "Image": "docker.io/library/busybox:1", "IsInfra": false,
     "Labels": {}, "Pod": "", "PodName": "", "Ports": null,
-    "State": "exited", "Status": "Exited (0) 2 hours ago", "Created": 1794351154
+    "State": "exited", "Status": "Exited (0) 2 hours ago", "Created": 1794351154, "Pid": 0
   },
   {
     "Id": "lost1", "Names": ["gamma"], "Image": "docker.io/library/alpine:3", "IsInfra": false,

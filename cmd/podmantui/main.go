@@ -17,6 +17,7 @@ import (
 	"github.com/UncleJS/podmanTUI/internal/actions"
 	"github.com/UncleJS/podmanTUI/internal/podman"
 	"github.com/UncleJS/podmanTUI/internal/probe"
+	"github.com/UncleJS/podmanTUI/internal/procnet"
 	"github.com/UncleJS/podmanTUI/internal/ui"
 	"github.com/UncleJS/podmanTUI/internal/urls"
 )
@@ -37,9 +38,16 @@ func parseHost(s string) (urls.HostMode, error) {
 }
 
 func main() {
+	// Hidden helper mode, run by the TUI itself via `podman unshare`.
+	if len(os.Args) > 1 && os.Args[1] == procnet.HelperArg {
+		os.Exit(procnet.HelperMain(os.Args[2:], os.Stdout))
+	}
+
 	interval := flag.Duration("interval", 2*time.Second, "refresh interval")
 	all := flag.Bool("all", false, "show all pods/containers, not only running ones")
 	host := flag.String("host", "localhost", "URL host: localhost, lan or hostname")
+	collapsed := flag.Bool("collapsed", false, "start with all pods collapsed")
+	noMouse := flag.Bool("no-mouse", false, "do not capture the mouse (keeps the terminal's own selection and link clicks)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage: podmantui [flags]\n\nTerminal UI for rootless Podman pods and containers.\n\nFlags:\n")
@@ -68,8 +76,12 @@ func main() {
 
 	exe := actions.New()
 	exe.Podman = bin
+	client := podman.NewClient(podman.ExecRunner{Bin: bin})
+	if self, err := os.Executable(); err == nil {
+		client.WithUnshareHelper(self)
+	}
 	model := ui.New(ui.Config{
-		Source:   podman.NewClient(podman.ExecRunner{Bin: bin}),
+		Source:   client,
 		Prober:   probe.New(time.Second, 30*time.Second, 8),
 		Actions:  exe,
 		Interval: *interval,
@@ -77,8 +89,15 @@ func main() {
 		HostMode: mode,
 		Hosts:    urls.DetectHosts(),
 		Version:  version,
+
+		Collapsed: *collapsed,
+		Mouse:     !*noMouse,
 	})
-	if _, err := tea.NewProgram(model, tea.WithAltScreen()).Run(); err != nil {
+	opts := []tea.ProgramOption{tea.WithAltScreen()}
+	if !*noMouse {
+		opts = append(opts, tea.WithMouseCellMotion())
+	}
+	if _, err := tea.NewProgram(model, opts...).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "podmantui:", err)
 		os.Exit(1)
 	}

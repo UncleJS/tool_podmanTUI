@@ -5,6 +5,7 @@ package ui
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,8 +45,21 @@ type Row struct {
 	// LinkPorts are used for opening/copying and the detail pane; for a pod
 	// member these are the pod's ports.
 	LinkPorts []podman.Port
+	// Owners maps PortKey of a pod port to the member listening on it (pod
+	// and member rows; nil when unknown).
+	Owners    map[string]string
 	Last      bool // last member of its pod (draws └─)
 	Members   int  // pods: number of member containers
+	Collapsed bool // pods: members are hidden
+}
+
+// PortKey is the key of p in Pod.Owners, e.g. "tcp/80".
+func PortKey(p podman.Port) string {
+	proto := strings.ToLower(p.Protocol)
+	if proto == "" {
+		proto = "tcp"
+	}
+	return proto + "/" + strconv.Itoa(p.ContainerPort)
 }
 
 // Key identifies a row across refreshes.
@@ -105,8 +119,10 @@ func containerMatches(c podman.Container, q string) bool {
 }
 
 // BuildRows flattens a Snapshot into tree rows: each pod followed by its
-// members, then the standalone containers.
-func BuildRows(s podman.Snapshot, f Filter) []Row {
+// members, then the standalone containers. collapsed (may be nil) reports
+// whether a pod's members are hidden; it is ignored while a query is set so
+// matches are never hidden.
+func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) []Row {
 	q := strings.ToLower(strings.TrimSpace(f.Query))
 	var rows []Row
 	for _, p := range s.Pods {
@@ -132,16 +148,20 @@ func BuildRows(s podman.Snapshot, f Filter) []Row {
 				total++
 			}
 		}
+		hide := q == "" && total > 0 && collapsed != nil && collapsed(p.ID)
 		rows = append(rows, Row{
 			Kind: RowPod, ID: p.ID, Name: p.Name, State: p.Status, Unit: p.Unit,
 			Created: p.Created, Labels: p.Labels, Ports: p.Ports, LinkPorts: p.Ports,
-			Members: total,
+			Owners: p.Owners, Members: total, Collapsed: hide,
 		})
+		if hide {
+			continue
+		}
 		for i, c := range members {
 			rows = append(rows, Row{
 				Kind: RowMember, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status,
 				Image: c.Image, Unit: c.Unit, PodID: p.ID, PodName: p.Name,
-				Created: c.Created, Labels: c.Labels, LinkPorts: p.Ports,
+				Created: c.Created, Labels: c.Labels, LinkPorts: p.Ports, Owners: p.Owners,
 				Last: i == len(members)-1,
 			})
 		}
@@ -218,6 +238,19 @@ type LinkInfo struct {
 	urls.Link
 	Probe  probe.Result
 	Probed bool
+	// InPod is set for pod ports; Owner is then the listening member
+	// container ("" when it could not be detected).
+	InPod bool
+	Owner string
+}
+
+// WithOwners returns links with InPod/Owner set from owners (pod ports).
+func WithOwners(links []LinkInfo, owners map[string]string) []LinkInfo {
+	for i := range links {
+		links[i].InPod = true
+		links[i].Owner = owners[PortKey(links[i].Port)]
+	}
+	return links
 }
 
 // Frontend reports whether the port answered HTTP(S).

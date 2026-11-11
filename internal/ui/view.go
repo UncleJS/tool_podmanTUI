@@ -5,6 +5,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -301,8 +302,14 @@ func (m *Model) viewBody(w int, lay layout) []string {
 	}
 	m.offset = max(0, min(m.offset, max(0, len(lines)-h)))
 	out := make([]string, 0, h)
+	m.bodyKeys = m.bodyKeys[:0]
 	for li := m.offset; li < len(lines) && len(out) < h; li++ {
 		out = append(out, clip(lines[li].text, w))
+		k := ""
+		if r := lines[li].row; r >= 0 {
+			k = m.rows[r].Key()
+		}
+		m.bodyKeys = append(m.bodyKeys, k)
 	}
 	for len(out) < h {
 		out = append(out, "")
@@ -314,6 +321,15 @@ func (m *Model) renderRow(i int, r Row, w int, lay layout) string {
 	sel := i == m.cursor
 	var prefix string
 	switch r.Kind {
+	case RowPod:
+		switch {
+		case r.Members == 0:
+			prefix = "  "
+		case r.Collapsed:
+			prefix = "▸ "
+		default:
+			prefix = "▾ "
+		}
 	case RowMember:
 		if r.Last {
 			prefix = "└─ "
@@ -340,7 +356,7 @@ func (m *Model) renderRow(i int, r Row, w int, lay layout) string {
 	}
 	switch r.Kind {
 	case RowPod:
-		name = stylePodName.Render(name)
+		name = styleDim.Render(prefix) + stylePodName.Render(r.Name)
 	case RowMember:
 		name = styleDim.Render(prefix) + styleText.Render(r.Name)
 	default:
@@ -361,6 +377,11 @@ func (m *Model) rule(title string, w int) string {
 func (m *Model) viewDetail(w int) []string {
 	h := m.detailHeight()
 	var lines []string
+	hits := map[int]LinkInfo{}
+	self := ""
+	if r, ok := m.selected(); ok && r.Kind == RowMember {
+		self = r.Name
+	}
 	if m.mode == modePicker {
 		verb := "Open"
 		if m.pickCopy {
@@ -376,41 +397,70 @@ func (m *Model) viewDetail(w int) []string {
 			if i < 9 {
 				num = strconv.Itoa(i + 1)
 			}
-			lines = append(lines, clip(mark+styleKey.Render(num)+" "+m.linkLine(l, w-4), w))
+			hits[len(lines)] = l
+			lines = append(lines, clip(mark+styleKey.Render(num)+" "+m.linkLine(l, w-4, self), w))
 		}
 	} else if r, ok := m.selected(); ok {
-		lines = m.detailLines(r, w)
+		lines, hits = m.detailLines(r, w, self)
 	} else {
 		lines = append(lines, m.rule("details", w))
 	}
 	if len(lines) > h {
 		lines = lines[:h]
 	}
+	for i := range hits {
+		if i >= len(lines) {
+			delete(hits, i)
+		}
+	}
+	m.detailLinks = hits
 	for len(lines) < h {
 		lines = append(lines, "")
 	}
 	return lines
 }
 
-// linkLine renders one link with an OSC 8 hyperlink, badge and notes.
-func (m *Model) linkLine(l LinkInfo, w int) string {
-	target := fmt.Sprintf("→ %d/%s", l.Port.ContainerPort, strings.ToLower(l.Port.Protocol))
-	if l.URL == "" {
-		return styleDim.Render(fmt.Sprintf("%s:%d/%s  %s  (no URL for UDP)", l.Host, l.Port.HostPort, strings.ToLower(l.Port.Protocol), target))
+// ownerText names the pod member listening on a pod port ("?" when unknown);
+// self, if set, is highlighted. Empty for non-pod links.
+func ownerText(l LinkInfo, self string) string {
+	if !l.InPod {
+		return ""
 	}
-	text := ansi.Truncate(l.URL, max(10, w-30), "…")
+	if l.Owner == "" {
+		return "  " + styleDim.Render("?")
+	}
+	st := styleText
+	if self != "" && slices.Contains(strings.Split(l.Owner, ", "), self) {
+		st = styleFrontend
+	}
+	return "  " + st.Render(l.Owner)
+}
+
+// linkLine renders one link with an OSC 8 hyperlink, badge, the listening
+// container (pod ports) and notes. self is the selected member container.
+func (m *Model) linkLine(l LinkInfo, w int, self string) string {
+	target := fmt.Sprintf("→ %d/%s", l.Port.ContainerPort, strings.ToLower(l.Port.Protocol))
+	owner := ownerText(l, self)
+	if l.URL == "" {
+		return styleDim.Render(fmt.Sprintf("%s:%d/%s  %s", l.Host, l.Port.HostPort, strings.ToLower(l.Port.Protocol), target)) +
+			owner + styleDim.Render("  (no URL for UDP)")
+	}
+	text := ansi.Truncate(l.URL, max(10, w-30-lipgloss.Width(owner)), "…")
 	st := styleLink
 	if l.Frontend() {
 		st = st.Bold(true)
 	}
-	s := OSC8(l.URL, st.Render(text)) + "  " + badgeStyled(l) + "  " + styleDim.Render(target)
+	s := OSC8(l.URL, st.Render(text)) + "  " + badgeStyled(l) + "  " + styleDim.Render(target) + owner
 	if l.Pinned {
 		s += "  " + styleDim.Render("(pinned to "+strings.Trim(l.Host, "[]")+")")
 	}
 	return s
 }
 
-func (m *Model) detailLines(r Row, w int) []string {
+// detailLines renders the detail pane for r and returns the link shown on
+// each URL line (by line index) for mouse clicks.
+func (m *Model) detailLines(r Row, w int, self string) ([]string, map[int]LinkInfo) {
+	hits := map[int]LinkInfo{}
 	title := r.KindLabel() + " " + r.Name
 	lines := []string{m.rule(title, w)}
 	info := []string{"ID " + shortID(r.ID), "state " + stateStyle(r.State).Render(r.State)}
@@ -438,7 +488,10 @@ func (m *Model) detailLines(r Row, w int) []string {
 			lines = append(lines, " "+styleDim.Render("URLs via pod "+r.PodName+":"))
 		}
 		for _, l := range links {
-			lines = append(lines, clip(" "+m.linkLine(l, w-1), w))
+			if l.URL != "" {
+				hits[len(lines)] = l
+			}
+			lines = append(lines, clip(" "+m.linkLine(l, w-1, self), w))
 		}
 	}
 	if lbl := labelsText(r.Labels); lbl != "" {
@@ -448,8 +501,9 @@ func (m *Model) detailLines(r Row, w int) []string {
 	if h := m.detailHeight(); len(lines) > h && len(r.Labels) > 0 {
 		last := lines[len(lines)-1]
 		lines = append(lines[:h-1], last)
+		delete(hits, h-1)
 	}
-	return lines
+	return lines, hits
 }
 
 func labelsText(labels map[string]string) string {

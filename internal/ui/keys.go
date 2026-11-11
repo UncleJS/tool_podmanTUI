@@ -11,6 +11,9 @@ type keyMap struct {
 	Open, Copy                            key.Binding
 	Start, Stop, Restart, Logs            key.Binding
 	Host, All, Filter, Clear, Refresh     key.Binding
+	Toggle, Collapse, Expand              key.Binding
+	CollapseAll, ExpandAll                key.Binding
+	Mouse, Click, DoubleClick, Wheel      key.Binding
 	Help, Quit                            key.Binding
 }
 
@@ -33,14 +36,26 @@ func defaultKeys() keyMap {
 		Filter:   key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
 		Clear:    key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "clear filter")),
 		Refresh:  key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
-		Help:     key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
-		Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
+		Toggle:   key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "fold pod")),
+		Collapse: key.NewBinding(key.WithKeys("left"), key.WithHelp("←", "collapse pod")),
+		Expand:   key.NewBinding(key.WithKeys("right"), key.WithHelp("→", "expand pod")),
+
+		CollapseAll: key.NewBinding(key.WithKeys("-"), key.WithHelp("-", "collapse all")),
+		ExpandAll:   key.NewBinding(key.WithKeys("+", "="), key.WithHelp("+", "expand all")),
+		Mouse:       key.NewBinding(key.WithKeys("m"), key.WithHelp("m", "mouse on/off")),
+		// Display-only entries for the help; no key press produces these strings.
+		Click:       key.NewBinding(key.WithKeys("<click>"), key.WithHelp("click", "select / ▾▸ fold")),
+		DoubleClick: key.NewBinding(key.WithKeys("<double-click>"), key.WithHelp("dbl-click", "open URL / fold")),
+		Wheel:       key.NewBinding(key.WithKeys("<wheel>"), key.WithHelp("wheel", "move")),
+
+		Help: key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
+		Quit: key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 	}
 }
 
 // ShortHelp is the one-line help.
 func (k keyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Open, k.Copy, k.Logs, k.Stop, k.Host, k.All, k.Filter, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.Toggle, k.Open, k.Copy, k.Logs, k.Stop, k.Host, k.All, k.Filter, k.Help, k.Quit}
 }
 
 // FullHelp is the expanded help.
@@ -49,7 +64,9 @@ func (k keyMap) FullHelp() [][]key.Binding {
 		{k.Up, k.Down, k.PageUp, k.PageDown, k.Home, k.End},
 		{k.Open, k.Copy, k.Logs, k.Refresh},
 		{k.Start, k.Stop, k.Restart},
+		{k.Toggle, k.Collapse, k.Expand, k.CollapseAll, k.ExpandAll},
 		{k.Host, k.All, k.Filter, k.Clear},
+		{k.Click, k.DoubleClick, k.Wheel, k.Mouse},
 		{k.Help, k.Quit},
 	}
 }

@@ -7,10 +7,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/UncleJS/podmanTUI/internal/procnet"
 )
 
 type fakeRunner struct {
@@ -116,6 +119,153 @@ func TestSnapshotFixtures(t *testing.T) {
 	}
 	if !reflect.DeepEqual(zeta.Ports, wantZeta) {
 		t.Errorf("zeta ports = %+v", zeta.Ports)
+	}
+}
+
+func TestSnapshotPid(t *testing.T) {
+	c := NewClient(fixtures(t))
+	c.procRoot = "" // no owner detection against the real /proc
+	snap, err := c.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := snap.Pods[1]
+	if got := []int{web.Containers[0].Pid, web.Containers[1].Pid}; !reflect.DeepEqual(got, []int{31002, 31001}) {
+		t.Errorf("web pids = %v", got)
+	}
+	if web.Owners != nil {
+		t.Errorf("owners without procRoot = %v", web.Owners)
+	}
+	if got := []int{snap.Standalone[0].Pid, snap.Standalone[1].Pid, snap.Standalone[2].Pid}; !reflect.DeepEqual(got, []int{0, 0, 31003}) {
+		t.Errorf("standalone pids = %v", got)
+	}
+}
+
+func TestSnapshotOwners(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(rel, target string) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+	const tail = " 00000000:00000000 00:00000000 00000000     0        0 "
+	// web-app (31002) listens on 80, web-db (31001) on 9000; the infra
+	// container (31000) also holds the port 80 socket but is never a member.
+	write("31002/net/tcp", header+
+		"   0: 00000000:0050 00000000:0000 0A"+tail+"7001 1 0000000000000000 100 0 0 10 0\n"+
+		"   1: 0100007F:2328 00000000:0000 0A"+tail+"7002 1 0000000000000000 100 0 0 10 0\n")
+	link("31002/fd/3", "socket:[7001]")
+	link("31001/fd/4", "socket:[7002]")
+	link("31000/fd/5", "socket:[7001]")
+
+	c := NewClient(fixtures(t))
+	c.procRoot = root
+	c.cgroupRoot = filepath.Join(root, "cgroup")
+	snap, err := c.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alpha, web := snap.Pods[0], snap.Pods[1]
+	want := map[string]string{"tcp/80": "web-app", "tcp/9000": "web-db"}
+	if !reflect.DeepEqual(web.Owners, want) {
+		t.Errorf("web owners = %v want %v", web.Owners, want)
+	}
+	if alpha.Owners != nil {
+		t.Errorf("alpha owners = %v", alpha.Owners)
+	}
+}
+
+func TestSnapshotOwnersUnshareHelper(t *testing.T) {
+	const helperCmd = "unshare /usr/bin/podmantui " + procnet.HelperArg + " web-app=31002 web-db=31001"
+	r := fixtures(t)
+	r.out[helperCmd] = []byte(`{"tcp/80":"web-app","tcp/9000":"web-db"}`)
+	listening := []string{"tcp/80", "tcp/9000"}
+	calls := 0
+	c := NewClient(r).WithUnshareHelper("/usr/bin/podmantui")
+	c.lookup = func(_, _ string, members []procnet.Member) procnet.Result {
+		calls++
+		if len(members) == 2 { // pod "web"
+			return procnet.Result{Owners: map[string]string{"tcp/80": "web-app"}, Listening: listening, Denied: true}
+		}
+		return procnet.Result{}
+	}
+	helperRuns := func() int {
+		n := 0
+		for _, s := range r.seen {
+			if strings.HasPrefix(s, "unshare ") {
+				n++
+			}
+		}
+		return n
+	}
+	want := map[string]string{"tcp/80": "web-app", "tcp/9000": "web-db"}
+
+	for i := range 3 {
+		snap, err := c.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := snap.Pods[1].Owners; !reflect.DeepEqual(got, want) {
+			t.Fatalf("refresh %d: owners = %v want %v", i, got, want)
+		}
+	}
+	if n := helperRuns(); n != 1 {
+		t.Errorf("helper ran %d times over 3 unchanged refreshes, want 1", n)
+	}
+
+	// A new listening port invalidates the cache.
+	listening = []string{"tcp/80", "tcp/9000", "tcp/9001"}
+	if _, err := c.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := helperRuns(); n != 2 {
+		t.Errorf("helper ran %d times after a port change, want 2", n)
+	}
+
+	// A failing helper keeps the direct result and is not retried while nothing changes.
+	listening = []string{"tcp/80"}
+	r.out[helperCmd] = []byte("not json")
+	for range 2 {
+		snap, err := c.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := snap.Pods[1].Owners, map[string]string{"tcp/80": "web-app"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("owners after helper failure = %v want %v", got, want)
+		}
+	}
+	if n := helperRuns(); n != 3 {
+		t.Errorf("helper ran %d times, want 3", n)
+	}
+
+	// Without the helper, no unshare call is made.
+	c2 := NewClient(fixtures(t))
+	c2.lookup = c.lookup
+	snap, err := c2.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snap.Pods[1].Owners; !reflect.DeepEqual(got, map[string]string{"tcp/80": "web-app"}) {
+		t.Errorf("owners without helper = %v", got)
+	}
+	if calls == 0 {
+		t.Error("lookup never called")
 	}
 }
 

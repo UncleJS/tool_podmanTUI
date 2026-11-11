@@ -41,15 +41,20 @@ type Actions interface {
 // Config configures a Model.
 type Config struct {
 	Source   podman.Source
-	Prober   Prober         // nil: no probing
-	Actions  Actions        // nil: actions.Default
-	Interval time.Duration  // refresh interval, default 2s
-	ShowAll  bool           // start with all (not only running) objects
-	HostMode urls.HostMode  // initial URL host mode
-	Hosts    urls.Hosts     // detected LAN IP / host name
+	Prober   Prober        // nil: no probing
+	Actions  Actions       // nil: actions.Default
+	Interval time.Duration // refresh interval, default 2s
+	ShowAll  bool          // start with all (not only running) objects
+	HostMode urls.HostMode // initial URL host mode
+	Hosts    urls.Hosts    // detected LAN IP / host name
 	Version  string
-	Out      io.Writer      // where OSC 52 sequences go, default os.Stdout
+	Out      io.Writer // where OSC 52 sequences go, default os.Stdout
 	Now      func() time.Time
+	// Collapsed starts with all pods collapsed.
+	Collapsed bool
+	// Mouse tells the model that the program was started with mouse
+	// capture (tea.WithMouseCellMotion); the m key toggles it.
+	Mouse bool
 }
 
 type mode int
@@ -68,6 +73,8 @@ const (
 	fetchTimeout  = 15 * time.Second
 	probeTimeout  = 15 * time.Second
 	actionTimeout = 90 * time.Second
+	doubleClick   = 500 * time.Millisecond
+	bodyTop       = 2 // screen line of the first list row (after header and column heads)
 )
 
 // Model is the root Bubble Tea model.
@@ -90,6 +97,19 @@ type Model struct {
 	cursor int
 	selKey string
 	offset int
+
+	// collapsed holds per-pod overrides (pod ID → hidden); pods without one
+	// follow collapseAll.
+	collapsed   map[string]bool
+	collapseAll bool
+
+	// Hit-testing state from the last View: row key per visible body line
+	// ("" for headers) and the link on each detail pane line.
+	bodyKeys    []string
+	detailLinks map[int]LinkInfo
+	mouseOn     bool
+	lastClick   string // row key of the last left click
+	lastClickAt time.Time
 
 	hostMode urls.HostMode
 
@@ -146,6 +166,10 @@ func New(cfg Config) *Model {
 		width:    100,
 		height:   30,
 		cursor:   -1,
+
+		collapsed:   map[string]bool{},
+		collapseAll: cfg.Collapsed,
+		mouseOn:     cfg.Mouse,
 	}
 }
 
@@ -255,9 +279,73 @@ func (m *Model) setStatus(text string, isErr bool) {
 }
 
 func (m *Model) rebuild() {
-	m.rows = BuildRows(m.snap, m.filter)
+	m.rows = BuildRows(m.snap, m.filter, m.isCollapsed)
 	m.cursor = FindRow(m.rows, m.selKey, m.cursor)
 	m.syncSel()
+}
+
+func (m *Model) isCollapsed(podID string) bool {
+	if v, ok := m.collapsed[podID]; ok {
+		return v
+	}
+	return m.collapseAll
+}
+
+// podOf is the pod ID a pod or member row belongs to ("" for standalone).
+func podOf(r Row) string {
+	switch r.Kind {
+	case RowPod:
+		return r.ID
+	case RowMember:
+		return r.PodID
+	}
+	return ""
+}
+
+// setCollapsed collapses or expands the pod of r. Collapsing from a member
+// row moves the selection to its pod.
+func (m *Model) setCollapsed(r Row, hide bool) {
+	id := podOf(r)
+	if id == "" {
+		return
+	}
+	if hide {
+		m.selKey = "pod:" + id
+	}
+	m.collapsed[id] = hide
+	m.rebuild()
+	if m.filter.Query != "" {
+		m.setStatus("pods stay expanded while a filter is set", false)
+	}
+}
+
+// toggleSelected toggles the selected pod; on a member it collapses its pod.
+func (m *Model) toggleSelected() {
+	r, ok := m.selected()
+	if !ok {
+		return
+	}
+	switch r.Kind {
+	case RowPod:
+		m.setCollapsed(r, !m.isCollapsed(r.ID))
+	case RowMember:
+		m.setCollapsed(r, true)
+	}
+}
+
+// setCollapseAll collapses or expands every pod.
+func (m *Model) setCollapseAll(hide bool) {
+	if r, ok := m.selected(); ok && hide && r.Kind == RowMember {
+		m.selKey = "pod:" + r.PodID
+	}
+	m.collapseAll = hide
+	m.collapsed = map[string]bool{}
+	m.rebuild()
+	if hide {
+		m.setStatus("collapsed all pods", false)
+	} else {
+		m.setStatus("expanded all pods", false)
+	}
 }
 
 func (m *Model) syncSel() {
@@ -281,7 +369,11 @@ func (m *Model) probeGet() func(string) (probe.Result, bool) {
 }
 
 func (m *Model) linksFor(r Row) []LinkInfo {
-	return BuildLinks(r.LinkPorts, m.hostMode, m.cfg.Hosts, m.probeGet())
+	links := BuildLinks(r.LinkPorts, m.hostMode, m.cfg.Hosts, m.probeGet())
+	if r.Kind == RowPod || r.Kind == RowMember {
+		links = WithOwners(links, r.Owners)
+	}
+	return links
 }
 
 func (m *Model) move(delta int) {
@@ -364,6 +456,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		return m.handleKey(msg)
+
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
 	}
 	if m.mode == modeFilter {
 		var cmd tea.Cmd
@@ -408,6 +503,28 @@ func (m *Model) keyList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.move(-len(m.rows))
 	case key.Matches(msg, k.End):
 		m.move(len(m.rows))
+	case key.Matches(msg, k.Toggle):
+		m.toggleSelected()
+	case key.Matches(msg, k.Collapse):
+		if r, ok := m.selected(); ok {
+			m.setCollapsed(r, true)
+		}
+	case key.Matches(msg, k.Expand):
+		if r, ok := m.selected(); ok && r.Kind == RowPod {
+			m.setCollapsed(r, false)
+		}
+	case key.Matches(msg, k.CollapseAll):
+		m.setCollapseAll(true)
+	case key.Matches(msg, k.ExpandAll):
+		m.setCollapseAll(false)
+	case key.Matches(msg, k.Mouse):
+		m.mouseOn = !m.mouseOn
+		if m.mouseOn {
+			m.setStatus("mouse on (m releases it for text selection and ctrl+click)", false)
+			return m, tea.EnableMouseCellMotion
+		}
+		m.setStatus("mouse off: the terminal handles selection and links (m captures it again)", false)
+		return m, tea.DisableMouse
 	case key.Matches(msg, k.Open):
 		return m, m.openOrCopy(false)
 	case key.Matches(msg, k.Copy):
@@ -592,6 +709,93 @@ func (m *Model) keyPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, m.useLink(m.pickLinks[i], m.pickCopy)
 			}
 		}
+	}
+	return m, nil
+}
+
+// --- mouse ---
+
+// handleMouse maps a mouse event onto the layout of the last View: header
+// and column heads, the body (bodyHeight lines from bodyTop), then the
+// detail pane.
+func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if !m.mouseOn {
+		return m, nil
+	}
+	if m.mode == modeLogs {
+		if !tea.MouseEvent(msg).IsWheel() {
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.logView, cmd = m.logView.Update(msg)
+		m.logFollow = m.logView.AtBottom()
+		return m, cmd
+	}
+	if m.mode != modeList && m.mode != modePicker {
+		return m, nil
+	}
+	detailTop := bodyTop + m.bodyHeight()
+	inBody := msg.Y >= bodyTop && msg.Y < detailTop
+	link, onLink := m.detailLinks[msg.Y-detailTop]
+
+	if tea.MouseEvent(msg).IsWheel() {
+		if msg.Action != tea.MouseActionPress {
+			return m, nil
+		}
+		delta := 1
+		if msg.Button == tea.MouseButtonWheelUp {
+			delta = -1
+		} else if msg.Button != tea.MouseButtonWheelDown {
+			return m, nil
+		}
+		if m.mode == modePicker {
+			m.pickCursor = max(0, min(len(m.pickLinks)-1, m.pickCursor+delta))
+		} else {
+			m.move(delta)
+		}
+		return m, nil
+	}
+	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
+		return m, nil
+	}
+
+	if m.mode == modePicker {
+		m.mode = modeList // a click anywhere else cancels
+		if onLink {
+			return m, m.useLink(link, m.pickCopy)
+		}
+		return m, nil
+	}
+	if onLink {
+		return m, m.useLink(link, false)
+	}
+	if !inBody || msg.Y-bodyTop >= len(m.bodyKeys) {
+		return m, nil
+	}
+	k := m.bodyKeys[msg.Y-bodyTop]
+	if k == "" {
+		return m, nil // group header or empty line
+	}
+	i := FindRow(m.rows, k, -1)
+	if i < 0 || m.rows[i].Key() != k {
+		return m, nil
+	}
+	now := m.cfg.Now()
+	double := k == m.lastClick && now.Sub(m.lastClickAt) <= doubleClick
+	m.lastClick, m.lastClickAt = k, now
+	if double {
+		m.lastClickAt = time.Time{} // a third click starts over
+	}
+	m.cursor = i
+	m.syncSel()
+	r := m.rows[i]
+	if r.Kind == RowPod && r.Members > 0 && (double || msg.X < cursorW+2) {
+		m.lastClickAt = time.Time{} // the marker click must not pair with the next one
+		m.setCollapsed(r, !m.isCollapsed(r.ID))
+		return m, nil
+	}
+	if double {
+		return m, m.openOrCopy(false)
 	}
 	return m, nil
 }

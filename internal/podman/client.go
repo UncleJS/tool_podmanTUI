@@ -11,7 +11,10 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/UncleJS/podmanTUI/internal/procnet"
 )
 
 // ExecRunner runs the podman binary via os/exec.
@@ -41,8 +44,25 @@ func (r ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 
 // Client builds Snapshots from podman CLI output.
 type Client struct {
-	r   Runner
-	now func() time.Time
+	r          Runner
+	now        func() time.Time
+	procRoot   string // "" disables port owner detection
+	cgroupRoot string
+
+	// helper is the podmantui binary run as `podman unshare <helper>
+	// procnet.HelperArg ...` when fd tables can't be read directly; "" disables it.
+	helper string
+	lookup func(procRoot, cgroupRoot string, members []procnet.Member) procnet.Result
+
+	mu         sync.Mutex
+	ownerCache map[string]ownerEntry // pod ID -> last helper result
+}
+
+// ownerEntry caches a helper lookup, valid while the pod's member PIDs and
+// listening ports stay the same.
+type ownerEntry struct {
+	key    string
+	owners map[string]string
 }
 
 // NewClient returns a Client using r (ExecRunner{} if nil).
@@ -50,7 +70,15 @@ func NewClient(r Runner) *Client {
 	if r == nil {
 		r = ExecRunner{}
 	}
-	return &Client{r: r, now: time.Now}
+	return &Client{r: r, now: time.Now, procRoot: "/proc", cgroupRoot: "/sys/fs/cgroup", lookup: procnet.Lookup}
+}
+
+// WithUnshareHelper enables the `podman unshare` fallback for port owner
+// detection, using exe (normally the running podmantui binary). See
+// procnet.Result.Denied for when it is needed.
+func (c *Client) WithUnshareHelper(exe string) *Client {
+	c.helper = exe
+	return c
 }
 
 type psPort struct {
@@ -70,6 +98,7 @@ type psEntry struct {
 	Pod     string            `json:"Pod"`
 	PodName string            `json:"PodName"`
 	IsInfra bool              `json:"IsInfra"`
+	Pid     int               `json:"Pid"`
 	Labels  map[string]string `json:"Labels"`
 	Created int64             `json:"Created"`
 	Ports   []psPort          `json:"Ports"`
@@ -94,7 +123,74 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return build(podOut, psOut, c.now())
+	snap, err := build(podOut, psOut, c.now())
+	if err != nil {
+		return Snapshot{}, err
+	}
+	c.fillOwners(ctx, snap.Pods)
+	return snap, nil
+}
+
+// fillOwners sets Pod.Owners for pods with published ports by inspecting
+// /proc for the running member containers. Ports it can't attribute because
+// the member processes run as subordinate UIDs are resolved through the
+// unshare helper, if enabled; those results are cached per pod until its
+// member PIDs or listening ports change.
+func (c *Client) fillOwners(ctx context.Context, pods []Pod) {
+	if c.procRoot == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cache := make(map[string]ownerEntry)
+	defer func() { c.ownerCache = cache }()
+	for i := range pods {
+		p := &pods[i]
+		if len(p.Ports) == 0 {
+			continue
+		}
+		var members []procnet.Member
+		for _, ct := range p.Containers {
+			if ct.IsInfra || ct.Pid <= 0 || !strings.EqualFold(ct.State, "running") {
+				continue
+			}
+			members = append(members, procnet.Member{Name: ct.Name, Pid: ct.Pid})
+		}
+		if len(members) == 0 {
+			continue
+		}
+		res := c.lookup(c.procRoot, c.cgroupRoot, members)
+		p.Owners = res.Owners
+		if !res.Denied || c.helper == "" {
+			continue
+		}
+		key := strings.Join(procnet.HelperArgs(members), " ") + "|" + strings.Join(res.Listening, " ")
+		e, ok := c.ownerCache[p.ID]
+		if !ok || e.key != key {
+			e = ownerEntry{key: key, owners: c.helperOwners(ctx, members)}
+		}
+		cache[p.ID] = e // failed lookups are cached too, so they aren't retried every refresh
+		if len(e.owners) > len(p.Owners) {
+			p.Owners = e.owners
+		}
+	}
+}
+
+// helperOwners runs the owner lookup as root of the rootless user namespace.
+// It returns nil on any error.
+func (c *Client) helperOwners(ctx context.Context, members []procnet.Member) map[string]string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	args := append([]string{"unshare", c.helper, procnet.HelperArg}, procnet.HelperArgs(members)...)
+	out, err := c.r.Run(ctx, args...)
+	if err != nil {
+		return nil
+	}
+	var owners map[string]string
+	if json.Unmarshal(out, &owners) != nil || len(owners) == 0 {
+		return nil
+	}
+	return owners
 }
 
 func decodeList[T any](data []byte, what string) ([]T, error) {
@@ -197,6 +293,7 @@ func toContainer(e psEntry) Container {
 		PodID:   e.Pod,
 		PodName: e.PodName,
 		IsInfra: e.IsInfra,
+		Pid:     e.Pid,
 		Ports:   DedupPorts(ports),
 		Labels:  e.Labels,
 		Created: created,

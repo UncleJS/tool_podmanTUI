@@ -31,7 +31,8 @@ func fixture() podman.Snapshot {
 		Pods: []podman.Pod{
 			{
 				ID: "pod1aaaaaaaaaaaa", Name: "demo", Status: "Running", Unit: "demo-pod.service", Created: t0,
-				Ports: []podman.Port{tcp(18081, 9000), tcp(18080, 80)},
+				Ports:  []podman.Port{tcp(18081, 9000), tcp(18080, 80)},
+				Owners: map[string]string{"tcp/80": "demo-web"}, // 9000 has no detected listener
 				Containers: []podman.Container{
 					{ID: "infra111", Name: "demo-infra", IsInfra: true, State: "running"},
 					{ID: "web11111", Name: "demo-web", Image: "docker.io/library/nginx:latest", State: "running", PodID: "pod1aaaaaaaaaaaa", PodName: "demo", Unit: "demo-web.service", Created: t0},
@@ -61,7 +62,7 @@ func names(rows []Row) []string {
 }
 
 func TestBuildRowsRunningOnly(t *testing.T) {
-	rows := BuildRows(fixture(), Filter{})
+	rows := BuildRows(fixture(), Filter{}, nil)
 	got := strings.Join(names(rows), ",")
 	if got != "demo,demo-web,demo-tcp,redis" {
 		t.Fatalf("rows = %s", got)
@@ -82,18 +83,18 @@ func TestBuildRowsRunningOnly(t *testing.T) {
 
 func TestBuildRowsAllAndQuery(t *testing.T) {
 	s := fixture()
-	if got := strings.Join(names(BuildRows(s, Filter{All: true})), ","); got != "demo,demo-web,demo-tcp,old,old-app,redis,batch" {
+	if got := strings.Join(names(BuildRows(s, Filter{All: true}, nil)), ","); got != "demo,demo-web,demo-tcp,old,old-app,redis,batch" {
 		t.Fatalf("all = %s", got)
 	}
 	tests := map[string]string{
-		"nginx": "demo,demo-web",               // image match keeps the pod as parent
-		"DEMO":  "demo,demo-web,demo-tcp",      // pod name match shows all members
-		"redis": "redis",                       // standalone
-		"old":   "old,old-app",                 // pod (needs All)
+		"nginx": "demo,demo-web",          // image match keeps the pod as parent
+		"DEMO":  "demo,demo-web,demo-tcp", // pod name match shows all members
+		"redis": "redis",                  // standalone
+		"old":   "old,old-app",            // pod (needs All)
 		"zzz":   "",
 	}
 	for q, want := range tests {
-		got := strings.Join(names(BuildRows(s, Filter{All: true, Query: q})), ",")
+		got := strings.Join(names(BuildRows(s, Filter{All: true, Query: q}, nil)), ",")
 		if got != want {
 			t.Errorf("query %q = %q want %q", q, got, want)
 		}
@@ -110,11 +111,11 @@ func TestPodRunning(t *testing.T) {
 
 func TestFindRowStable(t *testing.T) {
 	s := fixture()
-	rows := BuildRows(s, Filter{})
+	rows := BuildRows(s, Filter{}, nil)
 	key := rows[3].Key() // redis
 	// A new pod appears before it: index changes, key keeps the selection.
 	s.Pods = append([]podman.Pod{{ID: "pod0", Name: "aaa", Status: "Running"}}, s.Pods...)
-	rows2 := BuildRows(s, Filter{})
+	rows2 := BuildRows(s, Filter{}, nil)
 	i := FindRow(rows2, key, 3)
 	if rows2[i].Name != "redis" {
 		t.Fatalf("selection moved to %s", rows2[i].Name)
@@ -257,6 +258,12 @@ func press(m *Model, keys ...string) {
 			msg = tea.KeyMsg{Type: tea.KeyDown}
 		case "up":
 			msg = tea.KeyMsg{Type: tea.KeyUp}
+		case "left":
+			msg = tea.KeyMsg{Type: tea.KeyLeft}
+		case "right":
+			msg = tea.KeyMsg{Type: tea.KeyRight}
+		case " ":
+			msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
 		default:
 			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
 		}
@@ -415,5 +422,224 @@ func TestLogsView(t *testing.T) {
 	press(m, "q")
 	if m.mode != modeList || m.logCancel != nil {
 		t.Fatal("q should leave logs and cancel the stream")
+	}
+}
+
+// --- collapse ---
+
+func TestBuildRowsCollapsed(t *testing.T) {
+	s := fixture()
+	c := func(id string) bool { return id == "pod1aaaaaaaaaaaa" }
+	rows := BuildRows(s, Filter{}, c)
+	if got := strings.Join(names(rows), ","); got != "demo,redis" {
+		t.Fatalf("collapsed rows = %s", got)
+	}
+	if !rows[0].Collapsed || rows[0].Members != 2 {
+		t.Fatalf("pod row: collapsed=%v members=%d", rows[0].Collapsed, rows[0].Members)
+	}
+	// A query ignores collapse so matching members stay visible.
+	rows = BuildRows(s, Filter{Query: "nginx"}, c)
+	if got := strings.Join(names(rows), ","); got != "demo,demo-web" || rows[0].Collapsed {
+		t.Fatalf("query rows = %s collapsed=%v", got, rows[0].Collapsed)
+	}
+}
+
+func TestCollapseKeys(t *testing.T) {
+	m, _, _, _ := newTestModel(t)
+	rowsAre := func(want string) {
+		t.Helper()
+		if got := strings.Join(names(m.rows), ","); got != want {
+			t.Fatalf("rows = %s, want %s", got, want)
+		}
+	}
+	// space on a member collapses its pod and selects the pod.
+	press(m, "down", " ")
+	rowsAre("demo,redis")
+	if r, _ := m.selected(); r.Kind != RowPod || !r.Collapsed {
+		t.Fatalf("selected %+v", r)
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "▸ demo") {
+		t.Fatal("collapsed marker missing")
+	}
+	press(m, " ")
+	rowsAre("demo,demo-web,demo-tcp,redis")
+	if !strings.Contains(ansi.Strip(m.View()), "▾ demo") {
+		t.Fatal("expanded marker missing")
+	}
+	press(m, "left")
+	rowsAre("demo,redis")
+	press(m, "right")
+	rowsAre("demo,demo-web,demo-tcp,redis")
+	press(m, "-")
+	rowsAre("demo,redis")
+	// Survives a refresh.
+	run(m, m.fetch())
+	rowsAre("demo,redis")
+	press(m, "+")
+	rowsAre("demo,demo-web,demo-tcp,redis")
+}
+
+func TestStartCollapsed(t *testing.T) {
+	m := New(Config{Source: &fakeSource{snap: fixture()}, Collapsed: true})
+	run(m, m.fetch())
+	if got := strings.Join(names(m.rows), ","); got != "demo,redis" {
+		t.Fatalf("rows = %s", got)
+	}
+}
+
+// --- mouse ---
+
+func mouseModel(t *testing.T) (*Model, *fakeActions, *time.Time) {
+	t.Helper()
+	m, _, act, _ := newTestModel(t)
+	m.mouseOn = true
+	now := t0
+	m.cfg.Now = func() time.Time { return now }
+	m.View()
+	return m, act, &now
+}
+
+func click(m *Model, x, y int) {
+	_, cmd := m.Update(tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	run(m, cmd)
+	m.View()
+}
+
+func wheel(m *Model, b tea.MouseButton) {
+	_, cmd := m.Update(tea.MouseMsg{X: 10, Y: 3, Action: tea.MouseActionPress, Button: b})
+	run(m, cmd)
+	m.View()
+}
+
+func TestMouseSelectAndDoubleClick(t *testing.T) {
+	m, act, now := mouseModel(t)
+	// Body starts at y=2: demo, demo-web, demo-tcp, "standalone containers", redis.
+	click(m, 20, 3)
+	if r, _ := m.selected(); r.Name != "demo-web" {
+		t.Fatalf("click selected %s", r.Name)
+	}
+	click(m, 20, 5) // group header
+	if r, _ := m.selected(); r.Name != "demo-web" {
+		t.Fatalf("header click moved selection to %s", r.Name)
+	}
+	*now = now.Add(time.Second)
+	click(m, 20, 6)
+	if r, _ := m.selected(); r.Name != "redis" || len(act.opened) != 0 {
+		t.Fatalf("single click: %s, opened %v", r.Name, act.opened)
+	}
+	click(m, 20, 6) // double-click on a container opens its URL
+	if len(act.opened) != 1 || act.opened[0] != "http://127.0.0.1:6379/" {
+		t.Fatalf("double-click opened %v", act.opened)
+	}
+	// Click below the list rows does nothing.
+	click(m, 20, 12)
+	if r, _ := m.selected(); r.Name != "redis" {
+		t.Fatalf("empty-line click selected %s", r.Name)
+	}
+}
+
+func TestMouseFoldPod(t *testing.T) {
+	m, _, now := mouseModel(t)
+	click(m, 2, 2) // the ▾ marker
+	if got := strings.Join(names(m.rows), ","); got != "demo,redis" {
+		t.Fatalf("marker click rows = %s", got)
+	}
+	*now = now.Add(time.Second)
+	click(m, 20, 2)
+	if len(m.rows) != 2 {
+		t.Fatal("single click on the pod name must not fold")
+	}
+	click(m, 20, 2) // double-click on the name expands
+	if got := strings.Join(names(m.rows), ","); got != "demo,demo-web,demo-tcp,redis" {
+		t.Fatalf("double-click rows = %s", got)
+	}
+}
+
+func TestMouseWheel(t *testing.T) {
+	m, _, _ := mouseModel(t)
+	wheel(m, tea.MouseButtonWheelDown)
+	wheel(m, tea.MouseButtonWheelDown)
+	if r, _ := m.selected(); r.Name != "demo-tcp" {
+		t.Fatalf("wheel down selected %s", r.Name)
+	}
+	wheel(m, tea.MouseButtonWheelUp)
+	if r, _ := m.selected(); r.Name != "demo-web" {
+		t.Fatalf("wheel up selected %s", r.Name)
+	}
+}
+
+func TestMouseDetailAndPicker(t *testing.T) {
+	m, act, _ := mouseModel(t)
+	top := bodyTop + m.bodyHeight()
+	// Detail pane of pod demo: rule, info, 18080 (frontend), 18081.
+	click(m, 5, top+2)
+	if len(act.opened) != 1 || act.opened[0] != "http://localhost:18080/" {
+		t.Fatalf("detail click opened %v", act.opened)
+	}
+	click(m, 5, top+1) // info line: no link
+	if len(act.opened) != 1 {
+		t.Fatalf("info click opened %v", act.opened)
+	}
+	// Picker: rule, then the links sorted by port.
+	m.cfg.Prober = nil
+	press(m, "enter")
+	m.View()
+	if m.mode != modePicker {
+		t.Fatal("expected picker")
+	}
+	click(m, 5, top+2)
+	if m.mode != modeList || act.opened[len(act.opened)-1] != "http://localhost:18081/" {
+		t.Fatalf("picker click: mode %d opened %v", m.mode, act.opened)
+	}
+	press(m, "enter")
+	m.View()
+	click(m, 5, 0) // outside the picker cancels
+	if m.mode != modeList || len(act.opened) != 2 {
+		t.Fatalf("outside click: mode %d opened %v", m.mode, act.opened)
+	}
+}
+
+func TestMouseToggleKey(t *testing.T) {
+	m, act, _ := mouseModel(t)
+	press(m, "m")
+	if m.mouseOn {
+		t.Fatal("m should release the mouse")
+	}
+	click(m, 20, 6)
+	if r, _ := m.selected(); r.Name != "demo" || len(act.opened) != 0 {
+		t.Fatalf("mouse off still handled clicks: %s", r.Name)
+	}
+	press(m, "m")
+	if !m.mouseOn {
+		t.Fatal("m should capture the mouse again")
+	}
+}
+
+// --- listening container ---
+
+func TestOwnersInDetail(t *testing.T) {
+	m, _, _, _ := newTestModel(t)
+	v := ansi.Strip(m.View())
+	for _, want := range []string{"→ 80/tcp  demo-web", "→ 9000/tcp  ?"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("pod detail missing %q\n%s", want, v)
+		}
+	}
+	press(m, "down") // member demo-web: same pod links
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "→ 80/tcp  demo-web") {
+		t.Errorf("member detail missing owner\n%s", v)
+	}
+	links := m.linksFor(m.rows[1])
+	if !links[0].InPod || links[0].Owner != "demo-web" || links[1].Owner != "" {
+		t.Fatalf("links %+v", links)
+	}
+	// Standalone containers own their ports: no owner and no "?".
+	press(m, "G")
+	r, _ := m.selected()
+	lines, _ := m.detailLines(r, 140, "")
+	for _, l := range lines {
+		if strings.Contains(ansi.Strip(l), "?") {
+			t.Fatalf("standalone detail shows an owner: %q", ansi.Strip(l))
+		}
 	}
 }

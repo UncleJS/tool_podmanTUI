@@ -14,6 +14,7 @@ A terminal UI that lists your rootless Podman pods and containers and turns thei
 - [Install](#install)
 - [Usage](#usage)
   - [Keybindings](#keybindings)
+  - [Mouse](#mouse)
   - [Flags](#flags)
 - [Scripts](#scripts)
   - [Uninstall flags](#uninstall-flags)
@@ -25,7 +26,10 @@ A terminal UI that lists your rootless Podman pods and containers and turns thei
 ## Features
 
 - Tree view of pods with their member containers nested, plus standalone containers, with state, image, ports and creation time (`yyyy-MM-dd HH:mm:ss`, local time).
+- Collapsible pods (`space`, `←` / `→`, `-` / `+` for all, or click the `▾` / `▸` marker) to keep long lists short.
+- Mouse support: click to select, double-click to open a URL or fold a pod, scroll with the wheel, click a URL in the details to open it.
 - One URL per published TCP port (port ranges expanded); UDP ports are listed without a link.
+- Pod URLs name the member container that listens on each port (for example `→ 80/tcp  podmantui-demo-web`), detected from `/proc`; `?` when no listener was found.
 - HTTP probe of every port: `HTTP 200`, `HTTPS 302`, `TCP` (open but not HTTP) or `closed`. HTTP(S) ports are marked as frontends and sorted first.
 - URLs are OSC 8 hyperlinks (Ctrl-click in modern terminals); open one in the browser with `xdg-open`, or copy it with OSC 52 (no clipboard tool needed).
 - URL host switches between `localhost`, the LAN IP and the hostname.
@@ -78,6 +82,9 @@ Optionally install and start the demo pod first (`scripts/install.sh --demo`, th
 |-----|--------|
 | `↑` / `↓`, `k` / `j` | Move the selection |
 | `pgup` / `pgdn` | Page up / down |
+| `space` | Collapse / expand the selected pod (on a member: collapse its pod) |
+| `←` / `→` | Collapse / expand the selected pod |
+| `-` / `+` | Collapse / expand all pods |
 | `enter` / `o` | Open the first frontend URL in the browser (a picker appears if there are several) |
 | `y` | Copy the URL to the clipboard (OSC 52) |
 | `s` | Start the pod / container |
@@ -89,8 +96,24 @@ Optionally install and start the demo pod first (`scripts/install.sh --demo`, th
 | `/` | Filter |
 | `esc` | Clear the filter / close the current view |
 | `r` | Refresh now |
+| `m` | Release / capture the mouse |
 | `?` | Help |
 | `q` | Quit |
+
+While a filter is set, pods stay expanded so matching containers are never hidden.
+
+### Mouse
+
+| Action | Effect |
+|--------|--------|
+| Click a row | Select it |
+| Click the `▾` / `▸` marker | Collapse / expand the pod |
+| Double-click a pod | Collapse / expand it |
+| Double-click a container | Open its URL (like `enter`) |
+| Wheel | Move the selection (scrolls the log view) |
+| Click a URL in the details or the picker | Open it (copy it in the copy picker) |
+
+While podmanTUI captures the mouse, the terminal's own text selection and Ctrl-click on links need `Shift` held in most terminals. Press `m` to hand the mouse back to the terminal (and again to take it back), or start with `--no-mouse`.
 
 ### Flags
 
@@ -99,6 +122,8 @@ Optionally install and start the demo pod first (`scripts/install.sh --demo`, th
 | `--interval` | `2s` | Refresh interval |
 | `--all` | off | Show stopped pods and containers too |
 | `--host` | `localhost` | URL host: `localhost`, `lan` or `hostname` |
+| `--collapsed` | off | Start with all pods collapsed |
+| `--no-mouse` | off | Don't capture the mouse |
 | `--version` | | Print the version and exit |
 
 [↑ Back to TOC](#table-of-contents)
@@ -135,8 +160,8 @@ The units in `quadlet/` define a small pod (`podmantui-demo`, systemd unit `podm
 | Unit | Container | Published port |
 |------|-----------|----------------|
 | `podmantui-demo.pod` | pod `podmantui-demo` | `18080` -> `80`, `18081` -> `9000` |
-| `podmantui-demo-web.container` | `nginx:1.30-alpine` | `http://localhost:18080/` (shows as `HTTP 200`) |
-| `podmantui-demo-tcp.container` | `alpine:3.24` running `nc` | `localhost:18081` (plain TCP, shows as `TCP`) |
+| `podmantui-demo-web.container` | `nginx:1.30-alpine` | `http://localhost:18080/` (shows as `HTTP 200`, listener `podmantui-demo-web`) |
+| `podmantui-demo-tcp.container` | `alpine:3.24` running `nc` | `localhost:18081` (plain TCP, shows as `TCP`, listener `podmantui-demo-tcp`) |
 
 The demo units have no `[Install]` section, so they never start on login; use `scripts/start.sh`. They are only installed by `scripts/install.sh --demo`.
 
@@ -145,6 +170,7 @@ The demo units have no `[Install]` section, so they never start on login; use `s
 ## How it works
 
 - **Data:** podmanTUI shells out to the Podman CLI with JSON output (`podman pod ps --format json`, `podman ps -a --format json`) every refresh interval. It uses no Podman Go bindings, which need cgo and would break the static build. Ports published on a pod are shown on the pod row.
+- **Which container serves a pod port:** Podman publishes a pod's ports on its infra container, so `podman ps` doesn't say which member listens. podmanTUI reads the pod's socket table from `/proc/<pid>/net/{tcp,tcp6,udp,udp6}` of a member (all members share the network namespace). It then matches the listening socket inodes against the `/proc/<pid>/fd` links of each member's processes (from the container's `cgroup.procs`). For containers that run as root inside the container this needs no extra Podman calls, because their processes run under your own UID. Containers that run as a non-root user (for example MariaDB or a `USER app` image) map to subordinate UIDs on the host, and the kernel won't let you read their `/proc/<pid>/fd`. For those pods podmanTUI re-runs the lookup as `podman unshare podmantui __podmantui-owners name=pid …`, which is root inside your rootless user namespace, and caches the result until the pod's processes or listening ports change. If the listener still can't be found (for example the container is stopped), the port shows `?`.
 - **Quadlet awareness:** containers started by Quadlet carry the `PODMAN_SYSTEMD_UNIT` label. For those, start/stop/restart run `systemctl --user <verb> <unit>`; everything else uses `podman [pod] start|stop|restart`.
 - **HTTP probe:** a small worker pool tries `GET http://` and then `https://` (certificate not verified) on each port with a 1 s timeout and caches the result for 30 s. Ports that answer HTTP(S) are frontends; open ports that do not are `TCP`.
 - **Host binary built in a container:** the TUI has to run as you, on the host, to drive your rootless Podman and systemd user session and to open your browser. Running it in a container would need the Podman socket and host paths mounted in. So the `Containerfile` builds a static binary (`CGO_ENABLED=0`, `scratch` final stage) and `scripts/build.sh` copies it to `~/.local/bin`. No Go toolchain touches the host.

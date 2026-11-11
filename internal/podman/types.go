@@ -22,18 +22,19 @@ type Port struct {
 
 // Container is a container as shown in the TUI.
 type Container struct {
-	ID        string
-	Name      string
-	Image     string
-	State     string // running, exited, created, paused, ...
-	Status    string // human status, e.g. "Up 8 hours"
-	PodID     string
-	PodName   string
-	IsInfra   bool
-	Ports     []Port
-	Labels    map[string]string
-	Created   time.Time
-	Unit      string // systemd --user unit from SystemdUnitLabel, "" if none
+	ID      string
+	Name    string
+	Image   string
+	State   string // running, exited, created, paused, ...
+	Status  string // human status, e.g. "Up 8 hours"
+	PodID   string
+	PodName string
+	IsInfra bool
+	Pid     int // host PID of the main process, 0 if not running
+	Ports   []Port
+	Labels  map[string]string
+	Created time.Time
+	Unit    string // systemd --user unit from SystemdUnitLabel, "" if none
 }
 
 // Pod is a pod with its member containers (infra container excluded from Containers).
@@ -47,6 +48,11 @@ type Pod struct {
 	Unit       string // systemd --user unit, "" if none
 	Ports      []Port // deduplicated ports published by the pod
 	Containers []Container
+	// Owners maps "<proto>/<containerPort>" (lowercase proto, e.g. "tcp/80",
+	// "udp/53") to the name of the member container listening on that port,
+	// several names joined with ", " in sorted order. Detected from /proc;
+	// nil when unknown. Ports without an entry have no known owner.
+	Owners map[string]string
 }
 
 // Snapshot is the full state at one point in time.
