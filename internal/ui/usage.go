@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -123,6 +124,43 @@ func usageCells(st *podman.Stats, d *podman.DiskUsage, running, plain bool) (cpu
 		disk = style(styleText, fmtBytesShort(d.Total()))
 	}
 	return cpu, mem, disk
+}
+
+// fmtUptime formats a duration compactly for the UPTIME column (at most
+// six cells): "45s", "12m", "5h03m", "12d04h", "152d".
+func fmtUptime(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	s := int64(d / time.Second)
+	switch {
+	case s < 60:
+		return fmt.Sprintf("%ds", s)
+	case s < 3600:
+		return fmt.Sprintf("%dm", s/60)
+	case s < 86400:
+		return fmt.Sprintf("%dh%02dm", s/3600, s%3600/60)
+	case s < 100*86400:
+		return fmt.Sprintf("%dd%02dh", s/86400, s%86400/3600)
+	}
+	return fmt.Sprintf("%dd", s/86400)
+}
+
+// uptimeCell is the UPTIME list cell: the time since started, or noData
+// when the object isn't running or its start time is unknown. plain skips
+// the styling (selected row).
+func uptimeCell(started time.Time, running bool, now time.Time, plain bool) string {
+	if !running || started.IsZero() {
+		if plain {
+			return noData
+		}
+		return styleDim.Render(noData)
+	}
+	v := fmtUptime(now.Sub(started))
+	if plain {
+		return v
+	}
+	return styleText.Render(v)
 }
 
 // volumeSum is the sum of the known volume sizes.

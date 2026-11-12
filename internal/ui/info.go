@@ -377,7 +377,7 @@ func (m *Model) infoContent(r Row) []infoLine {
 		if p, ok := findPod(m.snap, r.ID); ok {
 			add("")
 			add(m.rule("members", ruleW))
-			out = append(out, membersLines(p)...)
+			out = append(out, membersLines(p, m.cfg.Now())...)
 		}
 	}
 
@@ -659,8 +659,8 @@ func routeLine(rl RouteLink, row Row, inPod bool, pathW, svcW, backW, badgeW int
 }
 
 // membersLines lists a pod's member containers under a column header, with
-// their CPU, memory and disk use.
-func membersLines(p podman.Pod) []infoLine {
+// their CPU, memory and disk use and uptime.
+func membersLines(p podman.Pod, now time.Time) []infoLine {
 	var ctrs []podman.Container
 	nameW := len("NAME")
 	for _, c := range p.Containers {
@@ -675,13 +675,14 @@ func membersLines(p podman.Pod) []infoLine {
 	}
 	out := make([]infoLine, 0, len(ctrs)+1)
 	head := fit("NAME", nameW) + "  " + fit("STATE", 10) + "  " + fitRight("CPU", usageW) + "  " + fitRight("MEM", usageW) +
-		"  " + fitRight("DISK", usageW) + "  " + fit("DESCRIPTION", 48) + "  IMAGE"
+		"  " + fitRight("DISK", usageW) + "  " + fitRight("UPTIME", usageW) + "  " + fit("DESCRIPTION", 48) + "  IMAGE"
 	out = append(out, infoLine{text: styleColHead.Render(head)})
 	for _, c := range ctrs {
 		desc := ContainerDescription(c)
 		cpu, mem, disk := usageCells(c.Stats, c.Disk, ContainerRunning(c.State), false)
 		s := fit(styleText.Render(c.Name), nameW) + "  " + fit(stateStyle(c.State).Render(c.State), 10) +
-			"  " + fitRight(cpu, usageW) + "  " + fitRight(mem, usageW) + "  " + fitRight(disk, usageW)
+			"  " + fitRight(cpu, usageW) + "  " + fitRight(mem, usageW) + "  " + fitRight(disk, usageW) +
+			"  " + fitRight(uptimeCell(c.Started, ContainerRunning(c.State), now, false), usageW)
 		if desc != "" {
 			s += "  " + fit(styleText.Render(desc), 48)
 		} else {

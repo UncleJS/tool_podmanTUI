@@ -157,6 +157,13 @@ func TestSnapshotFixtures(t *testing.T) {
 	if !db.Created.Equal(time.Unix(1794351151, 0)) {
 		t.Errorf("db.Created = %v", db.Created)
 	}
+	if !db.Started.Equal(time.Unix(1794351210, 0)) || !web.Containers[0].Started.IsZero() {
+		t.Errorf("Started: db %v, web-app %v", db.Started, web.Containers[0].Started)
+	}
+	// A pod's start is its infra container's start.
+	if !web.Started.Equal(time.Unix(1794351200, 0)) || !alpha.Started.IsZero() {
+		t.Errorf("pod Started: web %v, alpha %v", web.Started, alpha.Started)
+	}
 	if got := db.Command; !reflect.DeepEqual(got, []string{"mariadbd"}) {
 		t.Errorf("db.Command = %q", got)
 	}
@@ -395,5 +402,21 @@ func TestExecRunner(t *testing.T) {
 	_, err = ExecRunner{Bin: "sh"}.Run(context.Background(), "-c", "echo oops >&2; exit 3")
 	if err == nil || !strings.Contains(err.Error(), "oops") {
 		t.Errorf("want stderr in error, got %v", err)
+	}
+}
+
+func TestEarliestStart(t *testing.T) {
+	t1, t2 := time.Unix(1000, 0), time.Unix(2000, 0)
+	ctrs := []Container{
+		{State: "running", Started: t2},
+		{State: "exited", Started: time.Unix(10, 0)}, // stopped: ignored
+		{State: "paused", Started: t1},
+		{State: "running"}, // unknown start
+	}
+	if got := earliestStart(ctrs); !got.Equal(t1) {
+		t.Errorf("earliestStart = %v, want %v", got, t1)
+	}
+	if got := earliestStart(ctrs[1:2]); !got.IsZero() {
+		t.Errorf("earliestStart(no running) = %v", got)
 	}
 }

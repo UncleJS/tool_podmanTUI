@@ -36,6 +36,9 @@ type Container struct {
 	Ports   []Port
 	Labels  map[string]string
 	Created time.Time
+	// Started is when the container was last started (podman ps StartedAt);
+	// zero when it never ran.
+	Started time.Time
 	Unit    string   // systemd --user unit from SystemdUnitLabel, "" if none
 	Command []string // container command arguments (podman ps "Command")
 	// Description is the systemd unit's Description= ("" when unknown or
@@ -131,6 +134,10 @@ type Pod struct {
 	InfraID string
 	Labels  map[string]string
 	Created time.Time
+	// Started is when the pod's infra container was started, or (without a
+	// running infra container) the earliest start of a running member; zero
+	// when nothing is running.
+	Started time.Time
 	Unit    string // systemd --user unit, "" if none
 	// Description is the pod unit's Description= ("" when unknown).
 	Description string

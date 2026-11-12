@@ -6,6 +6,7 @@ package ui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -107,13 +108,14 @@ func TestUsageColumns(t *testing.T) {
 	m := usageModel(t, 140)
 	v := m.View()
 	head := lineWith(t, v, "NAME")
-	for _, col := range []string{"STATE", "CPU", "MEM", "DISK", "IMAGE", "PORTS / URLS", "CREATED"} {
+	for _, col := range []string{"STATE", "CPU", "MEM", "DISK", "UPTIME", "IMAGE", "PORTS / URLS", "CREATED"} {
 		if !strings.Contains(head, col) {
 			t.Errorf("column head missing %s: %q", col, head)
 		}
 	}
-	if strings.Index(head, "STATE") > strings.Index(head, "CPU") || strings.Index(head, "DISK") > strings.Index(head, "IMAGE") {
-		t.Errorf("usage columns not between STATE and IMAGE: %q", head)
+	if strings.Index(head, "STATE") > strings.Index(head, "CPU") || strings.Index(head, "DISK") > strings.Index(head, "UPTIME") ||
+		strings.Index(head, "UPTIME") > strings.Index(head, "IMAGE") {
+		t.Errorf("usage columns not between STATE and IMAGE, UPTIME right of DISK: %q", head)
 	}
 	tests := []struct {
 		row  string
@@ -121,7 +123,7 @@ func TestUsageColumns(t *testing.T) {
 	}{
 		{"▾ demo ", []string{"4.6%", "1.49G", "1.21G", "pod · 2 ctr"}},
 		{"├─ demo-web", []string{"153%", "99.7M", "1.2G", "nginx:latest"}},
-		{"└─ demo-tcp", []string{"–      –   512B"}},
+		{"└─ demo-tcp", []string{"–      –   512B      –"}},
 		{"redis", []string{"0.1%", "9M", "–"}},
 	}
 	for _, tc := range tests {
@@ -144,7 +146,7 @@ func TestUsageColumnsDrop(t *testing.T) {
 		for _, c := range []struct {
 			n string
 			w int
-		}{{"cpu", l.cpu}, {"mem", l.mem}, {"disk", l.disk}, {"image", l.image}, {"created", l.created}} {
+		}{{"cpu", l.cpu}, {"mem", l.mem}, {"disk", l.disk}, {"uptime", l.uptime}, {"image", l.image}, {"created", l.created}} {
 			if c.w > 0 {
 				s = append(s, c.n)
 			}
@@ -152,8 +154,9 @@ func TestUsageColumnsDrop(t *testing.T) {
 		return strings.Join(s, ",")
 	}
 	for w, want := range map[int]string{
-		140: "cpu,mem,disk,image,created",
-		100: "cpu,mem,disk,image",
+		140: "cpu,mem,disk,uptime,image,created",
+		100: "cpu,mem,disk,uptime,image",
+		90:  "cpu,mem,disk,image",
 		85:  "cpu,mem,image",
 		78:  "cpu,image",
 		60:  "cpu",
@@ -163,11 +166,12 @@ func TestUsageColumnsDrop(t *testing.T) {
 			t.Errorf("width %d: columns %q, want %q", w, got, want)
 		}
 	}
-	// Dropping is monotonic: DISK goes before MEM, MEM before CPU, and the
+	// Dropping is monotonic: CREATED goes before UPTIME, UPTIME before DISK,
+	// DISK before MEM, MEM before CPU, and the
 	// ports column stays usable while any of them is shown.
 	for w := 40; w <= 220; w++ {
 		l := computeLayout(w)
-		if (l.disk > 0 && l.mem == 0) || (l.mem > 0 && l.cpu == 0) || (l.created > 0 && l.disk == 0) {
+		if (l.disk > 0 && l.mem == 0) || (l.mem > 0 && l.cpu == 0) || (l.uptime > 0 && l.disk == 0) || (l.created > 0 && l.uptime == 0) {
 			t.Errorf("width %d: drop order broken: %+v", w, l)
 		}
 		if l.cpu > 0 && l.ports < minPortsW {
@@ -386,5 +390,53 @@ func TestSortCycle(t *testing.T) {
 	}
 	if m.snap.Pods[0].Name != "alpha" {
 		t.Error("sorting changed the snapshot order")
+	}
+}
+
+func TestFmtUptime(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		-time.Second:                    "0s",
+		0:                               "0s",
+		59 * time.Second:                "59s",
+		time.Minute:                     "1m",
+		59*time.Minute + 59*time.Second: "59m",
+		time.Hour + 3*time.Minute:       "1h03m",
+		23*time.Hour + 59*time.Minute:   "23h59m",
+		24 * time.Hour:                  "1d00h",
+		12*24*time.Hour + 4*time.Hour:   "12d04h",
+		99*24*time.Hour + 23*time.Hour:  "99d23h",
+		152*24*time.Hour + 5*time.Hour:  "152d",
+	} {
+		if got := fmtUptime(d); got != want {
+			t.Errorf("fmtUptime(%v) = %q, want %q", d, got, want)
+		}
+		if len(fmtUptime(d)) > usageW {
+			t.Errorf("fmtUptime(%v) wider than %d", d, usageW)
+		}
+	}
+}
+
+func TestUptimeColumn(t *testing.T) {
+	m, src, _, _ := newTestModel(t)
+	now := t0.Add(48 * time.Hour)
+	m.cfg.Now = func() time.Time { return now }
+	snap := usageFixture()
+	demo := &snap.Pods[1]
+	demo.Started = now.Add(-(5*time.Hour + 3*time.Minute))
+	demo.Containers[1].Started = now.Add(-90 * time.Second) // demo-web, running
+	demo.Containers[2].Started = now.Add(-time.Hour)        // demo-tcp, exited: no uptime
+	src.mu.Lock()
+	src.snap = snap
+	src.mu.Unlock()
+	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	run(m, m.fetch())
+	v := m.View()
+	head := lineWith(t, v, "NAME")
+	end := strings.Index(head, "UPTIME") + len("UPTIME")
+	for row, want := range map[string]string{"▾ demo ": "5h03m", "├─ demo-web": "1m", "└─ demo-tcp": "–", "redis": "–"} {
+		l := []rune(lineWith(t, v, row))
+		if got := strings.TrimSpace(string(l[end-usageW : end])); got != want {
+			t.Errorf("row %q uptime = %q, want %q", row, got, want)
+		}
 	}
 }

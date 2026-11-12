@@ -28,7 +28,7 @@ A terminal UI that lists your rootless Podman pods and containers and turns thei
 ## Features
 
 - Tree view of pods with their member containers nested, plus standalone containers, with state, image, ports and creation time (`yyyy-MM-dd HH:mm:ss`, local time).
-- CPU, memory and disk use per pod and per container (`CPU`, `MEM` and `DISK` columns), with totals in the header, a usage line in the details and a full breakdown (block I/O, network, PIDs, writable layer, every volume) in the info view. `S` sorts by name, CPU, memory or disk.
+- CPU, memory and disk use per pod and per container (`CPU`, `MEM` and `DISK` columns) plus an `UPTIME` column, with totals in the header, a usage line in the details and a full breakdown (block I/O, network, PIDs, writable layer, every volume) in the info view. `S` sorts by name, CPU, memory or disk.
 - Collapsible pods (`space`, `←` / `→`, `-` / `+` for all, or click the `▾` / `▸` marker) to keep long lists short. Pods start collapsed (`--collapsed=false` starts expanded).
 - Reverse-proxy routes: when a port belongs to a Traefik container, the details say what it does (`traefik websecure · https · 17 routes (i)`, or `traefik web → https :39043` when its plain HTTP only redirects), and the info view (`i`) lists every route split into plain HTTP and TLS: path or host, service, `[login]` / `[ip …]` / `[blocked]` badges, backend, the container that serves it and its description.
 - Descriptions: each pod and container shows its systemd unit `Description=`, or else the OCI image title and description labels.
@@ -83,14 +83,15 @@ Optionally install and start the demo pod first (`scripts/install.sh --demo`, th
 
 ### Resource usage
 
-The list has `CPU`, `MEM` and `DISK` columns between `STATE` and `IMAGE`. Pod rows show the sums over all of the pod's containers (the infra container included); member and standalone rows show their own use. Sizes use the decimal units Podman uses (`12k`, `99.7M`, `1.49G`; `kB`, `MB`, `GB` elsewhere).
+The list has `CPU`, `MEM`, `DISK` and `UPTIME` columns between `STATE` and `IMAGE`. Pod rows show the sums over all of the pod's containers (the infra container included); member and standalone rows show their own use. Sizes use the decimal units Podman uses (`12k`, `99.7M`, `1.49G`; `kB`, `MB`, `GB` elsewhere).
 
 - **CPU** is in percent of one core, like `podman stats` and `top`: `100%` is one full core, so a busy container can show more than `100%` (up to the number of CPUs × 100%). It is shown dim below `1%`, yellow from `80%` and orange from `200%`.
 - **MEM** is the memory in use; yellow from `80%` of the container's limit (or of the host RAM when it has none), orange from `95%`.
 - **DISK** is the writable layer plus the named volumes mounted (the image layers are shared, so they aren't counted).
-- `–` means no data: CPU and MEM for anything that isn't running, DISK until the first background scan (about a minute after start).
+- **UPTIME** is the time since the container was last started (`45s`, `12m`, `5h03m`, `12d04h`, `152d`). For a pod it is the time since its infra container started (or, without one, its earliest running member).
+- `–` means no data: CPU, MEM and UPTIME for anything that isn't running, DISK until the first background scan (about a minute after start).
 
-On narrow terminals the columns are dropped in this order until the ports column is wide enough again: `CREATED`, `DISK`, `MEM`, `IMAGE`, `CPU`.
+On narrow terminals the columns are dropped in this order until the ports column is wide enough again: `CREATED`, `UPTIME`, `DISK`, `MEM`, `IMAGE`, `CPU`.
 
 The header shows the totals over all running containers, for example `cpu 6.2% · mem 4.1 GB/30.3 GB · disk 17.6 GB`: CPU in percent of one core, memory against the host RAM, and disk as Podman's storage (images + containers + volumes, as `podman system df` counts it). When the header doesn't fit, `disk`, then `mem`, then `cpu` are left out first.
 
@@ -152,7 +153,7 @@ Press `i` on a pod or container to open a full-screen, scrollable view of it. It
   - the backend `host:port`, the container that listens on it, `(needs DNS)` where it applies, and that container's description.
 
   Entrypoints that aren't published show `:port/tcp · not published` and have no URLs. Problems reading the config are listed with `!`.
-- On a pod: the routes of its Traefik members, then its **members** (name, state, CPU, memory, disk, description, image). On a Traefik container: its own routes. On any other container: the routes whose backend it serves (`routes to <name>`).
+- On a pod: the routes of its Traefik members, then its **members** (name, state, CPU, memory, disk, uptime, description, image). On a Traefik container: its own routes. On any other container: the routes whose backend it serves (`routes to <name>`).
 - **Ports:** every published port with its URL and listener, as in the details. For a container without routes this is the main content.
 
 | Key / mouse | Action |

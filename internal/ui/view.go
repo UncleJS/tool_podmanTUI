@@ -49,18 +49,18 @@ func clip(s string, w int) string { return ansi.Truncate(s, max(1, w), "…") }
 
 // layout holds column widths; 0 means the column is hidden.
 type layout struct {
-	name, state, cpu, mem, disk, image, ports, created int
+	name, state, cpu, mem, disk, uptime, image, ports, created int
 }
 
 // cells are the texts of one list line.
 type cells struct {
-	name, state, cpu, mem, disk, image, ports, created string
+	name, state, cpu, mem, disk, uptime, image, ports, created string
 }
 
 const (
 	cursorW = 2
 	gap     = 1
-	// usageW is the width of the CPU, MEM and DISK columns.
+	// usageW is the width of the CPU, MEM, DISK and UPTIME columns.
 	usageW = 6
 	// minPortsW is the narrowest the ports column gets before another
 	// column is dropped.
@@ -70,13 +70,13 @@ const (
 )
 
 // computeLayout sizes the columns for width. It starts with every column
-// and drops CREATED, DISK, MEM, IMAGE and CPU, in that order, until the
+// and drops CREATED, UPTIME, DISK, MEM, IMAGE and CPU, in that order, until the
 // ports column is at least minPortsW wide.
 func computeLayout(width int) layout {
 	width = max(width, 40)
-	l := layout{state: 10, cpu: usageW, mem: usageW, disk: usageW, image: 1, created: len(TimeLayout)}
+	l := layout{state: 10, cpu: usageW, mem: usageW, disk: usageW, uptime: usageW, image: 1, created: len(TimeLayout)}
 	l.flex(width)
-	drops := []*int{&l.created, &l.disk, &l.mem, &l.image, &l.cpu}
+	drops := []*int{&l.created, &l.uptime, &l.disk, &l.mem, &l.image, &l.cpu}
 	for _, col := range drops {
 		if l.ports >= minPortsW {
 			break
@@ -91,7 +91,7 @@ func computeLayout(width int) layout {
 // shown, i.e. image > 0) and ports.
 func (l *layout) flex(width int) {
 	used := cursorW + l.state + gap
-	for _, c := range []int{l.cpu, l.mem, l.disk, l.created} {
+	for _, c := range []int{l.cpu, l.mem, l.disk, l.uptime, l.created} {
 		if c > 0 {
 			used += c + gap
 		}
@@ -119,7 +119,7 @@ func (l layout) line(c cells) string {
 	for _, col := range []struct {
 		w int
 		s string
-	}{{l.cpu, c.cpu}, {l.mem, c.mem}, {l.disk, c.disk}} {
+	}{{l.cpu, c.cpu}, {l.mem, c.mem}, {l.disk, c.disk}, {l.uptime, c.uptime}} {
 		if col.w > 0 {
 			b.WriteString(" ")
 			b.WriteString(fitRight(col.s, col.w))
@@ -241,7 +241,7 @@ func (m *Model) View() string {
 	var out []string
 	out = append(out, m.viewHeader(w))
 	lay := computeLayout(w)
-	head := cells{name: "NAME", state: "STATE", cpu: "CPU", mem: "MEM", disk: "DISK", image: "IMAGE", ports: "PORTS / URLS", created: "CREATED"}
+	head := cells{name: "NAME", state: "STATE", cpu: "CPU", mem: "MEM", disk: "DISK", uptime: "UPTIME", image: "IMAGE", ports: "PORTS / URLS", created: "CREATED"}
 	out = append(out, clip(styleColHead.Render(strings.Repeat(" ", cursorW)+lay.line(head)), w))
 	out = append(out, m.viewBody(w, lay)...)
 	out = append(out, m.viewDetail(w)...)
@@ -407,8 +407,9 @@ func (m *Model) renderRow(i int, r Row, w int, lay layout) string {
 	}
 	created := fmtTime(r.Created)
 	cpu, mem, disk := usageCells(r.Stats, r.Disk, rowRunning(r), sel)
+	uptime := uptimeCell(r.Started, rowRunning(r), m.cfg.Now(), sel)
 	if sel {
-		line := lay.line(cells{name, r.State, cpu, mem, disk, image, ports, created})
+		line := lay.line(cells{name, r.State, cpu, mem, disk, uptime, image, ports, created})
 		return styleSelected.Render(fit("▶ "+line, w))
 	}
 	switch r.Kind {
@@ -422,7 +423,7 @@ func (m *Model) renderRow(i int, r Row, w int, lay layout) string {
 	if r.Kind == RowPod {
 		image = styleDim.Render(image)
 	}
-	line := lay.line(cells{name, stateStyle(r.State).Render(r.State), cpu, mem, disk, image, ports, styleDim.Render(created)})
+	line := lay.line(cells{name, stateStyle(r.State).Render(r.State), cpu, mem, disk, uptime, image, ports, styleDim.Render(created)})
 	return strings.Repeat(" ", cursorW) + line
 }
 

@@ -124,6 +124,7 @@ type psEntry struct {
 	Pid     int               `json:"Pid"`
 	Labels  map[string]string `json:"Labels"`
 	Created int64             `json:"Created"`
+	Started int64             `json:"StartedAt"`
 	Ports   []psPort          `json:"Ports"`
 	Command []string          `json:"Command"`
 }
@@ -269,6 +270,9 @@ func build(podOut, psOut []byte, now time.Time) (Snapshot, error) {
 		p := &snap.Pods[i]
 		p.Ports = append(p.Ports, ct.Ports...)
 		if ct.IsInfra || ct.ID == p.InfraID {
+			if isUp(ct.State) {
+				p.Started = ct.Started
+			}
 			continue
 		}
 		p.Containers = append(p.Containers, ct)
@@ -277,6 +281,9 @@ func build(podOut, psOut []byte, now time.Time) (Snapshot, error) {
 	for i := range snap.Pods {
 		p := &snap.Pods[i]
 		p.Ports = DedupPorts(p.Ports)
+		if p.Started.IsZero() {
+			p.Started = earliestStart(p.Containers)
+		}
 		sort.SliceStable(p.Containers, func(a, b int) bool { return p.Containers[a].Name < p.Containers[b].Name })
 	}
 	sort.SliceStable(snap.Pods, func(a, b int) bool { return snap.Pods[a].Name < snap.Pods[b].Name })
@@ -308,9 +315,12 @@ func toContainer(e psEntry) Container {
 			})
 		}
 	}
-	var created time.Time
+	var created, started time.Time
 	if e.Created > 0 {
 		created = time.Unix(e.Created, 0)
+	}
+	if e.Started > 0 {
+		started = time.Unix(e.Started, 0)
 	}
 	return Container{
 		ID:      e.ID,
@@ -325,9 +335,35 @@ func toContainer(e psEntry) Container {
 		Ports:   DedupPorts(ports),
 		Labels:  e.Labels,
 		Created: created,
+		Started: started,
 		Unit:    e.Labels[SystemdUnitLabel],
 		Command: e.Command,
 	}
+}
+
+// isUp reports whether a container in state has been started and not
+// stopped since (so its Started time is its uptime start).
+func isUp(state string) bool {
+	switch strings.ToLower(state) {
+	case "running", "paused":
+		return true
+	}
+	return false
+}
+
+// earliestStart is the earliest start time of the running containers; zero
+// when none is running.
+func earliestStart(ctrs []Container) time.Time {
+	var t time.Time
+	for _, c := range ctrs {
+		if !isUp(c.State) || c.Started.IsZero() {
+			continue
+		}
+		if t.IsZero() || c.Started.Before(t) {
+			t = c.Started
+		}
+	}
+	return t
 }
 
 // DedupPorts returns ports without duplicates, sorted by HostPort, then

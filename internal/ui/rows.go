@@ -39,6 +39,7 @@ type Row struct {
 	PodID   string
 	PodName string
 	Created time.Time
+	Started time.Time // last start (pods: see podman.Pod.Started); zero if never
 	Labels  map[string]string
 	// Description is the systemd unit's Description= or, for containers
 	// without one, the OCI image title/description ("" when none).
@@ -161,7 +162,7 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 		hide := q == "" && total > 0 && collapsed != nil && collapsed(p.ID)
 		rows = append(rows, Row{
 			Kind: RowPod, ID: p.ID, Name: p.Name, State: p.Status, Unit: p.Unit,
-			Description: p.Description, Created: p.Created, Labels: p.Labels, Ports: p.Ports, LinkPorts: p.Ports,
+			Description: p.Description, Created: p.Created, Started: p.Started, Labels: p.Labels, Ports: p.Ports, LinkPorts: p.Ports,
 			Owners: p.Owners, Members: total, Collapsed: hide, Stats: p.Stats, Disk: p.Disk,
 		})
 		if hide {
@@ -171,7 +172,7 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 			rows = append(rows, Row{
 				Kind: RowMember, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status,
 				Image: c.Image, Unit: c.Unit, PodID: p.ID, PodName: p.Name,
-				Description: ContainerDescription(c), Created: c.Created, Labels: c.Labels, LinkPorts: p.Ports, Owners: p.Owners,
+				Description: ContainerDescription(c), Created: c.Created, Started: c.Started, Labels: c.Labels, LinkPorts: p.Ports, Owners: p.Owners,
 				Last: i == len(members)-1, Stats: c.Stats, Disk: c.Disk,
 			})
 		}
@@ -188,7 +189,7 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 		}
 		rows = append(rows, Row{
 			Kind: RowContainer, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status,
-			Image: c.Image, Unit: c.Unit, Created: c.Created, Labels: c.Labels,
+			Image: c.Image, Unit: c.Unit, Created: c.Created, Started: c.Started, Labels: c.Labels,
 			Description: ContainerDescription(c), Ports: c.Ports, LinkPorts: c.Ports,
 			Stats: c.Stats, Disk: c.Disk,
 		})
