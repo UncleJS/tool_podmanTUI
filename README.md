@@ -21,6 +21,7 @@ A terminal UI that lists your rootless Podman pods and containers and turns thei
 - [Scripts](#scripts)
   - [Uninstall flags](#uninstall-flags)
   - [Demo pod](#demo-pod)
+  - [Ports and parallel instances](#ports-and-parallel-instances)
 - [How it works](#how-it-works)
 - [Development](#development)
 - [License](#license)
@@ -184,7 +185,7 @@ All lifecycle scripts live in `scripts/`. They only call `podman` and `systemctl
 
 | Script | Does |
 |--------|------|
-| `scripts/install.sh` | Check rootless Podman and the systemd user session, run `build.sh`. With `--demo`, also copy `quadlet/*` to `~/.config/containers/systemd/` and run `systemctl --user daemon-reload`. |
+| `scripts/install.sh` | Check rootless Podman and the systemd user session, run `build.sh`. With `--demo`, also render `quadlet/*` (instance names and host ports from `common.sh`) into `~/.config/containers/systemd/` and run `systemctl --user daemon-reload`. |
 | `scripts/build.sh` | Build `localhost/podmantui-builder:latest` (vet, test and static build in the container), extract `/podmantui` to `~/.local/bin/podmantui`, prune dangling project images. |
 | `scripts/test.sh` | Run `go vet` and `go test` inside Podman (`podman build --target test`). |
 | `scripts/start.sh` | `systemctl --user start` the demo pod and print its URLs (needs `install.sh --demo`). |
@@ -209,11 +210,31 @@ The units in `quadlet/` define a small pod (`podmantui-demo`, systemd unit `podm
 
 | Unit | Container | Published port |
 |------|-----------|----------------|
-| `podmantui-demo.pod` | pod `podmantui-demo` | `18080` -> `80`, `18081` -> `9000` |
-| `podmantui-demo-web.container` | `nginx:1.30-alpine` | `http://localhost:18080/` (shows as `HTTP 200`, listener `podmantui-demo-web`) |
-| `podmantui-demo-tcp.container` | `alpine:3.24` running `nc` | `localhost:18081` (plain TCP, shows as `TCP`, listener `podmantui-demo-tcp`) |
+| `podmantui-demo.pod` | pod `podmantui-demo` | `10220` -> `80`, `10221` -> `9000` |
+| `podmantui-demo-web.container` | `nginx:1.30-alpine` | `http://localhost:10220/` (shows as `HTTP 200`, listener `podmantui-demo-web`) |
+| `podmantui-demo-tcp.container` | `alpine:3.24` running `nc` | `localhost:10221` (plain TCP, shows as `TCP`, listener `podmantui-demo-tcp`) |
 
 The demo units have no `[Install]` section, so they never start on login; use `scripts/start.sh`. They are only installed by `scripts/install.sh --demo`.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Ports and parallel instances
+
+podmanTUI itself opens no ports. Only the demo pod publishes host ports, through the `PublishPort=` lines of `quadlet/podmantui-demo.pod`. The numbers live in one place, `scripts/common.sh` (`DEMO_WEB_PORT`, `DEMO_TCP_PORT`), inside the repo's registered range **10220-10229**. The unit holds `@DEMO_WEB_PORT@` / `@DEMO_TCP_PORT@` placeholders that `install.sh --demo` fills in. The ports are published on all interfaces, so the TUI's LAN URLs work for the demo. The container ports (80, 9000) never change.
+
+| Port | Use |
+|------|-----|
+| `10220` | demo HTTP frontend (nginx, container port 80) |
+| `10221` | demo plain TCP listener (`nc`, container port 9000) |
+| `10222`-`10229` | free, reserved for this repo |
+
+Every script also takes `JOB=<slug>` and `PORT_OFFSET=<n>` to run a second, separate copy next to the main install. Every name gets the suffix `-<slug>` (binary `~/.local/bin/podmantui-<slug>`, pod `podmantui-demo-<slug>`, units, images, label), and `n` is added to each host port. `JOB=<slug> scripts/uninstall.sh --purge --remove-quadlets` removes only that copy; without `JOB` the scripts manage the main install.
+
+```bash
+JOB=try PORT_OFFSET=1000 scripts/install.sh --demo
+JOB=try PORT_OFFSET=1000 scripts/start.sh
+JOB=try PORT_OFFSET=1000 scripts/uninstall.sh --purge --remove-quadlets
+```
 
 [↑ Back to TOC](#table-of-contents)
 
