@@ -193,7 +193,7 @@ All lifecycle scripts live in `scripts/`. They only call `podman` and `systemctl
 | `scripts/restart.sh` | Run `stop.sh`, then `start.sh`. |
 | `scripts/uninstall.sh` | Stop the services and remove everything the repo created (see below). |
 
-`scripts/uninstall.sh` by default stops the demo services and runs `reset-failed`, then removes the project's containers, the demo pod, the built images with their intermediate and dangling layers, the base images pulled for the repo (`golang:1.25-alpine`, `nginx:1.30-alpine`, `alpine:3.24`; skipped and reported if another container still uses them), project networks and secrets, and `~/.local/bin/podmantui`. Volumes and Quadlet units are kept unless a flag asks for them. At the end it checks `podman ps -a`, `pod ls`, `images`, `volume ls`, `network ls`, `secret ls`, the unit directory, the binary and the systemd user units for anything named or labelled `podmantui`, reports what it finds, and exits non-zero if something that should be gone remains.
+`scripts/uninstall.sh` by default stops the demo services and runs `reset-failed`, then removes the project's containers, the demo pod, the built images with their intermediate and dangling layers, the base images pulled for the repo (`golang:1.25-alpine`, `nginx:1.30-alpine`, `alpine:3.24`; skipped and reported if another container still uses them), project networks and secrets, and `~/.local/bin/podmantui`. Volumes and Quadlet units are kept unless a flag asks for them. At the end it checks `podman ps -a`, `pod ls`, `images`, `volume ls`, `network ls`, `secret ls`, the unit directory, the binary and the demo systemd user units for the install's exact names and its `io.podmantui.project` label, reports what it finds, and exits non-zero if something that should be gone remains.
 
 ### Uninstall flags
 
@@ -228,7 +228,7 @@ podmanTUI itself opens no ports. Only the demo pod publishes host ports, through
 | `10221` | demo plain TCP listener (`nc`, container port 9000) |
 | `10222`-`10229` | free, reserved for this repo |
 
-Every script also takes `JOB=<slug>` and `PORT_OFFSET=<n>` to run a second, separate copy next to the main install. Every name gets the suffix `-<slug>` (binary `~/.local/bin/podmantui-<slug>`, pod `podmantui-demo-<slug>`, units, images, label), and `n` is added to each host port. `JOB=<slug> scripts/uninstall.sh --purge --remove-quadlets` removes only that copy; without `JOB` the scripts manage the main install.
+Every script also takes `JOB=<slug>` and `PORT_OFFSET=<n>` to run a second, separate copy next to the main install. Every name gets the suffix `-<slug>` (binary `~/.local/bin/podmantui-<slug>`, pod `podmantui-demo-<slug>`, units, images, label), and `n` is added to each host port. A job needs `PORT_OFFSET` > 0, since offset 0 means the main install's ports, so job ports fall outside the registered range on purpose (the batch convention is range + 1000). `JOB=<slug> scripts/uninstall.sh --purge --remove-quadlets` removes only that copy and keeps the shared base images. A plain `scripts/uninstall.sh` matches only the main install's exact names, so it leaves job copies alone.
 
 ```bash
 JOB=try PORT_OFFSET=1000 scripts/install.sh --demo

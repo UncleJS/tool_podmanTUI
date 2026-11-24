@@ -7,7 +7,8 @@ usage() {
   cat <<USAGE
 Usage: scripts/stop.sh [-h|--help]
 
-Stop the demo pod (podmantui-demo-pod.service). Does nothing if it is not running.
+Stop the demo pod (podmantui-demo-pod.service; podmantui-demo-<slug>-pod.service
+with JOB=<slug>). Does nothing if it is not running.
 USAGE
 }
 

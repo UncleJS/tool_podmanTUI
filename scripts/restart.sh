@@ -8,6 +8,7 @@ usage() {
 Usage: scripts/restart.sh [-h|--help]
 
 Restart the demo pod: runs scripts/stop.sh, then scripts/start.sh.
+Honours JOB=<slug> and PORT_OFFSET=<n> like the other scripts.
 USAGE
 }
 

@@ -19,8 +19,12 @@ if [[ -n "${JOB}" && ! "${JOB}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
   printf 'ERROR: JOB must be lowercase letters, digits and dashes\n' >&2
   exit 2
 fi
-if [[ ! "${PORT_OFFSET}" =~ ^[0-9]+$ ]]; then
-  printf 'ERROR: PORT_OFFSET must be a non-negative integer\n' >&2
+if [[ ! "${PORT_OFFSET}" =~ ^(0|[1-9][0-9]{0,4})$ ]]; then
+  printf 'ERROR: PORT_OFFSET must be a non-negative integer without leading zeros\n' >&2
+  exit 2
+fi
+if [[ -n "${JOB}" && "${PORT_OFFSET}" -eq 0 ]]; then
+  printf 'ERROR: JOB=%s needs PORT_OFFSET > 0 (offset 0 is the main install ports)\n' "${JOB}" >&2
   exit 2
 fi
 SUFFIX="${JOB:+-${JOB}}"
@@ -68,6 +72,10 @@ DEMO_WEB_PORT=10220
 DEMO_TCP_PORT=10221
 DEMO_WEB_PORT=$((DEMO_WEB_PORT + PORT_OFFSET))
 DEMO_TCP_PORT=$((DEMO_TCP_PORT + PORT_OFFSET))
+if (( DEMO_TCP_PORT > 65535 )); then
+  printf 'ERROR: PORT_OFFSET %s pushes the demo ports past 65535\n' "${PORT_OFFSET}" >&2
+  exit 2
+fi
 
 # Base / third-party images pulled for this repo
 GO_IMAGE="docker.io/library/golang:1.25-alpine"
@@ -95,8 +103,9 @@ render_unit() {
   local src="$1" dest="$2" name
   local -a args=()
   for name in "${QUADLET_NAMES[@]}"; do
-    # Only whole names: followed by ".", whitespace or end of line.
-    args+=(-e "s/${name}([.[:space:]]|\$)/${name}${SUFFIX}\\1/g")
+    # Only whole names: followed by ".", whitespace, end of line, or the
+    # generated "-pod.service" of the pod unit.
+    args+=(-e "s/${name}(-pod\\.service|[.[:space:]]|\$)/${name}${SUFFIX}\\1/g")
   done
   args+=(
     -e "s/^Label=${LABEL_KEY}=${PROJECT}\$/Label=${LABEL}/"

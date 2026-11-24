@@ -8,7 +8,8 @@ usage() {
 Usage: scripts/build.sh [-h|--help]
 
 Build the podmanTUI image (go vet + go test + static go build, all inside
-podman) and copy the resulting binary to ~/.local/bin/podmantui.
+podman) and copy the resulting binary to ~/.local/bin/podmantui
+(~/.local/bin/podmantui-<slug> with JOB=<slug>).
 USAGE
 }
 
