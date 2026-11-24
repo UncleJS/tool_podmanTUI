@@ -16,6 +16,10 @@ install ~/.local/bin/podmantui.
 
 Without --demo no Quadlet units are installed. Re-run with --demo to add
 them later.
+
+Parallel instance: JOB=<slug> PORT_OFFSET=<n> (also for every other
+script) suffixes every name with -<slug> (binary ~/.local/bin/podmantui-<slug>,
+pod podmantui-demo-<slug>, units, images) and adds n to the demo host ports.
 USAGE
 }
 
@@ -43,11 +47,11 @@ require_systemd_user
 if [[ ${WITH_DEMO} -eq 1 ]]; then
   log "Installing demo Quadlet units to ${UNIT_DIR} (--demo)"
   mkdir -p "${UNIT_DIR}"
-  for unit in "${QUADLET_UNITS[@]}"; do
-    install -m 0644 "${QUADLET_SRC}/${unit}" "${UNIT_DIR}/${unit}"
+  for i in "${!QUADLET_SRC_UNITS[@]}"; do
+    render_unit "${QUADLET_SRC}/${QUADLET_SRC_UNITS[$i]}" "${UNIT_DIR}/${QUADLET_UNITS[$i]}"
   done
   systemctl --user daemon-reload
-  log "Done. Run 'podmantui', or 'scripts/start.sh' to start the demo pod."
+  log "Done. Run '${BIN##*/}', or 'scripts/start.sh' to start the demo pod."
 else
-  log "Done. Run 'podmantui'. (Demo Quadlet units not installed; use 'scripts/install.sh --demo' for them.)"
+  log "Done. Run '${BIN##*/}'. (Demo Quadlet units not installed; use 'scripts/install.sh --demo' for them.)"
 fi

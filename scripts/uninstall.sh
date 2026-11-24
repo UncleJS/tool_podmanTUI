@@ -19,6 +19,7 @@ Volumes and Quadlet units are kept unless asked for:
   -h, --help         show this help
 
 '--purge --remove-quadlets' leaves no trace of the repo outside the checkout.
+With JOB=<slug> only that instance (names ending in -<slug>) is removed.
 Exits non-zero if anything that should be gone is still there.
 USAGE
 }
@@ -44,40 +45,54 @@ SKIPPED_IMAGES=()
 
 ALL_SERVICES=("${DEMO_SERVICE}" "${DEMO_CONTAINER_SERVICES[@]}")
 
-# Lists names (one per line) of podman objects that belong to the project:
-# matched by label where podman supports it, or by the project name prefix.
+# Lists names (one per line) of podman objects that belong to this instance:
+# matched by label where podman supports it, or by name. The main install
+# matches every name starting with the project name; a JOB instance only
+# matches names that carry its "-<slug>" suffix.
+if [[ -n "${JOB}" ]]; then
+  NAME_RE="^${PROJECT}.*-${JOB}(-infra)?\$"
+  ANY_NAME_RE="(^|[-/])${PROJECT}.*-${JOB}(-infra)?\$"
+else
+  NAME_RE="^${PROJECT}"
+  ANY_NAME_RE="(^|-)${PROJECT}"
+fi
 project_containers() {
   {
     podman ps -a --filter "label=${LABEL}" --format '{{.Names}}'
-    podman ps -a --format '{{.Names}}' | grep -E "^${PROJECT}" || true
+    podman ps -a --format '{{.Names}}' | grep -E "${NAME_RE}" || true
   } | sort -u | sed '/^$/d'
 }
 project_pods() {
   {
     podman pod ls --filter "label=${LABEL}" --format '{{.Name}}'
-    podman pod ls --format '{{.Name}}' | grep -E "^${PROJECT}" || true
+    podman pod ls --format '{{.Name}}' | grep -E "${NAME_RE}" || true
   } | sort -u | sed '/^$/d'
 }
 project_images() {
   {
     podman images -a --filter "label=${LABEL}" --format '{{.ID}}'
-    podman images --format '{{.ID}} {{.Repository}}' | awk -v p="${PROJECT}" '$2 ~ p {print $1}'
+    if [[ -n "${JOB}" ]]; then
+      podman images --format '{{.ID}} {{.Repository}}' \
+        | awk -v b="${BUILDER_IMAGE}" -v t="${TEST_IMAGE}" '$2 == b || $2 == t {print $1}'
+    else
+      podman images --format '{{.ID}} {{.Repository}}' | awk -v p="${PROJECT}" '$2 ~ p {print $1}'
+    fi
   } | sort -u | sed '/^$/d'
 }
 project_volumes() {
   {
     podman volume ls --filter "label=${LABEL}" --format '{{.Name}}'
-    podman volume ls --format '{{.Name}}' | grep -E "(^|-)${PROJECT}" || true
+    podman volume ls --format '{{.Name}}' | grep -E "${ANY_NAME_RE}" || true
   } | sort -u | sed '/^$/d'
 }
 project_networks() {
   {
     podman network ls --filter "label=${LABEL}" --format '{{.Name}}'
-    podman network ls --format '{{.Name}}' | grep -E "(^|-)${PROJECT}" || true
+    podman network ls --format '{{.Name}}' | grep -E "${ANY_NAME_RE}" || true
   } | sort -u | sed '/^$/d'
 }
 project_secrets() {
-  podman secret ls --format '{{.Name}}' | grep -E "^${PROJECT}" || true
+  podman secret ls --format '{{.Name}}' | grep -E "${NAME_RE}" || true
 }
 project_unit_files() {
   local unit
@@ -205,7 +220,8 @@ if [[ ${REMOVE_QUADLETS} -eq 1 ]]; then
 fi
 [[ -e "${BIN}" ]] && add_leftovers file "${BIN}"
 if systemctl --user show-environment >/dev/null 2>&1; then
-  mapfile -t found < <(systemctl --user list-units --all --no-legend --plain "${PROJECT}-*" \
+  if [[ -n "${JOB}" ]]; then UNIT_GLOB="${PROJECT}-*-${JOB}*"; else UNIT_GLOB="${PROJECT}-*"; fi
+  mapfile -t found < <(systemctl --user list-units --all --no-legend --plain "${UNIT_GLOB}" \
     | awk '$3 == "active" || $3 == "failed" || $3 == "activating" {print $1 " (" $3 ")"}')
   add_leftovers service "${found[@]}"
 fi
@@ -222,4 +238,4 @@ if [[ ${#LEFTOVERS[@]} -gt 0 ]]; then
   printf '  - %s\n' "${LEFTOVERS[@]}" >&2
   exit 1
 fi
-log "Clean: nothing from ${PROJECT} remains that should have been removed"
+log "Clean: nothing from ${INSTANCE} remains that should have been removed"

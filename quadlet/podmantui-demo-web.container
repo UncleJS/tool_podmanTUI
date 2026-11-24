@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 UncleJS
 #
-# Demo HTTP frontend (nginx on port 80, published by the pod as 18080).
+# Demo HTTP frontend (nginx on port 80, published by the pod on DEMO_WEB_PORT,
+# 10220).
 
 [Unit]
 Description=podmanTUI demo web (nginx)

@@ -37,5 +37,5 @@ Demo pod '${DEMO_POD}' is running:
   HTTP frontend : http://localhost:${DEMO_WEB_PORT}/
   plain TCP     : tcp localhost:${DEMO_TCP_PORT}
 
-Now run: podmantui
+Now run: ${BIN##*/}
 INFO

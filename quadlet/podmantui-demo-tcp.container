@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 UncleJS
 #
-# Demo non-HTTP TCP service: busybox nc on port 9000 (published by the pod as
-# 18081). Every connection receives "hello" and is closed.
+# Demo non-HTTP TCP service: busybox nc on port 9000 (published by the pod on
+# DEMO_TCP_PORT, 10221). Every connection receives "hello" and is closed.
 
 [Unit]
 Description=podmanTUI demo tcp (busybox nc)

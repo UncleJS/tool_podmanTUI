@@ -3,8 +3,10 @@
 #
 # Demo pod with sample targets for podmanTUI.
 # Generated systemd unit: podmantui-demo-pod.service
-#   18080 -> nginx (HTTP frontend)
-#   18081 -> plain TCP listener (non-HTTP)
+# Host ports come from scripts/common.sh (range 10220-10229); install.sh
+# fills in the @...@ placeholders:
+#   DEMO_WEB_PORT -> nginx (HTTP frontend, container port 80)
+#   DEMO_TCP_PORT -> plain TCP listener (non-HTTP, container port 9000)
 
 [Unit]
 Description=podmanTUI demo pod
@@ -12,5 +14,5 @@ Description=podmanTUI demo pod
 [Pod]
 PodName=podmantui-demo
 Label=io.podmantui.project=podmantui
-PublishPort=18080:80
-PublishPort=18081:9000
+PublishPort=@DEMO_WEB_PORT@:80
+PublishPort=@DEMO_TCP_PORT@:9000
