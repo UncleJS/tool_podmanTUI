@@ -76,7 +76,8 @@ const (
 	statsCmd   = "stats --no-stream --format {{json .}}"
 	psSizeCmd  = "ps -a --size --format json"
 	inspectCmd = "inspect --type container --format " + inspectVolumesFormat + " infra1 db1 app1 solo1 solo2"
-	bindsCmd   = "inspect --type container --format " + inspectBindsFormat + " app1 db1 solo2 lost1 solo1"
+	mountsCmd  = "inspect --type container --format " + inspectMountsFormat + " app1 db1 solo2 lost1 solo1"
+	volPathCmd = "info --format {{.Store.VolumePath}}"
 	dfvCmd     = "system df -v"
 	dfCmd      = "system df --format json"
 	infoCmd    = "info --format {{.Store.GraphRoot}}"
@@ -118,7 +119,7 @@ func TestSnapshotFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCmds := []string{podCmd, psCmd, bindsCmd, statsCmd, psSizeCmd, inspectCmd, dfvCmd, dfCmd, infoCmd}
+	wantCmds := []string{podCmd, psCmd, mountsCmd, volPathCmd, statsCmd, psSizeCmd, inspectCmd, dfvCmd, dfCmd, infoCmd}
 	if !reflect.DeepEqual(r.seen, wantCmds) {
 		t.Fatalf("commands = %q", r.seen)
 	}

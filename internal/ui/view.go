@@ -411,7 +411,7 @@ func (m *Model) renderRow(i int, r Row, w int, lay layout) string {
 	// The bind mark goes right after the name, which is shortened to keep
 	// room for it.
 	nameW := lay.name
-	if r.Binds > 0 {
+	if r.External > 0 {
 		nameW = max(1, lay.name-2)
 	}
 	if sel {
@@ -419,8 +419,8 @@ func (m *Model) renderRow(i int, r Row, w int, lay layout) string {
 		if mk := healthMark(r.Health); mk != "" {
 			state += " " + mk
 		}
-		if r.Binds > 0 {
-			name = fit(name, nameW) + " " + bindMark
+		if r.External > 0 {
+			name = fit(name, nameW) + " " + extMark
 		}
 		line := lay.line(cells{name, state, cpu, mem, disk, uptime, image, ports, created})
 		return styleSelected.Render(fit("▶ "+line, w))
@@ -433,8 +433,8 @@ func (m *Model) renderRow(i int, r Row, w int, lay layout) string {
 	default:
 		name = styleText.Render(name)
 	}
-	if r.Binds > 0 {
-		name = fit(name, nameW) + " " + styleErr.Render(bindMark)
+	if r.External > 0 {
+		name = fit(name, nameW) + " " + styleErr.Render(extMark)
 	}
 	if r.Kind == RowPod {
 		image = styleDim.Render(image)
@@ -601,8 +601,8 @@ func (m *Model) detailLines(r Row, w int, self string) ([]string, map[int]LinkIn
 	if r.Kind == RowPod && r.Health != "" {
 		info = append(info, "health "+healthStyle(r.Health).Render(r.Health))
 	}
-	if r.Binds > 0 {
-		info = append(info, styleErr.Render(fmt.Sprintf("%s %d bind %s", bindMark, r.Binds, plural(r.Binds, "mount", "mounts"))))
+	if r.External > 0 {
+		info = append(info, styleErr.Render(fmt.Sprintf("%s %d %s outside podman storage", extMark, r.External, plural(r.External, "mount", "mounts"))))
 	}
 	if r.Description != "" {
 		info = append(info, styleText.Bold(true).Render(ansi.Truncate(r.Description, maxDescW, "…")))

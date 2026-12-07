@@ -46,6 +46,11 @@ type Mount struct {
 	Destination string // path inside the container
 	RW          bool
 	Options     []string
+	// External is set when the data lives outside Podman's volume
+	// directory; HostPath is then where it lives when Source doesn't say
+	// (a volume's device= directory or share).
+	External bool
+	HostPath string
 }
 
 // NetAttach is the container's address on one network.
@@ -148,6 +153,7 @@ func (c *Client) Inspect(ctx context.Context, ids []string) (map[string]Inspect,
 			return nil, perr
 		}
 	}
+	c.markExternal(ctx, res)
 	return res, nil
 }
 

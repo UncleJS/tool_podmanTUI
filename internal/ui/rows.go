@@ -37,16 +37,16 @@ type Row struct {
 	// Health is healthy, unhealthy, starting or "" (no health check); on a
 	// pod row it is the worst of its members.
 	Health string
-	// Binds is the number of bind mounts; on a pod row the sum over its
-	// members.
-	Binds   int
-	Image   string
-	Unit    string
-	PodID   string
-	PodName string
-	Created time.Time
-	Started time.Time // last start (pods: see podman.Pod.Started); zero if never
-	Labels  map[string]string
+	// External is the number of mounts stored outside Podman's volume
+	// directory; on a pod row the sum over its members.
+	External int
+	Image    string
+	Unit     string
+	PodID    string
+	PodName  string
+	Created  time.Time
+	Started  time.Time // last start (pods: see podman.Pod.Started); zero if never
+	Labels   map[string]string
 	// Description is the systemd unit's Description= or, for containers
 	// without one, the OCI image title/description ("" when none).
 	Description string
@@ -170,14 +170,14 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 			Kind: RowPod, ID: p.ID, Name: p.Name, State: p.Status, Unit: p.Unit,
 			Description: p.Description, Created: p.Created, Started: p.Started, Labels: p.Labels, Ports: p.Ports, LinkPorts: p.Ports,
 			Owners: p.Owners, Members: total, Collapsed: hide, Stats: p.Stats, Disk: p.Disk,
-			Health: PodHealth(p.Containers), Binds: PodBinds(p.Containers),
+			Health: PodHealth(p.Containers), External: PodExternal(p.Containers),
 		})
 		if hide {
 			continue
 		}
 		for i, c := range members {
 			rows = append(rows, Row{
-				Kind: RowMember, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status, Health: c.Health, Binds: c.Binds,
+				Kind: RowMember, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status, Health: c.Health, External: c.External,
 				Image: c.Image, Unit: c.Unit, PodID: p.ID, PodName: p.Name,
 				Description: ContainerDescription(c), Created: c.Created, Started: c.Started, Labels: c.Labels, LinkPorts: p.Ports, Owners: p.Owners,
 				Last: i == len(members)-1, Stats: c.Stats, Disk: c.Disk,
@@ -195,7 +195,7 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 			continue
 		}
 		rows = append(rows, Row{
-			Kind: RowContainer, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status, Health: c.Health, Binds: c.Binds,
+			Kind: RowContainer, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status, Health: c.Health, External: c.External,
 			Image: c.Image, Unit: c.Unit, Created: c.Created, Started: c.Started, Labels: c.Labels,
 			Description: ContainerDescription(c), Ports: c.Ports, LinkPorts: c.Ports,
 			Stats: c.Stats, Disk: c.Disk,
@@ -217,13 +217,13 @@ func healthRank(h string) int {
 	return 0
 }
 
-// PodBinds is the number of bind mounts of the pod's members (infra
+// PodExternal is the number of external mounts of the pod's members (infra
 // excluded).
-func PodBinds(ctrs []podman.Container) int {
+func PodExternal(ctrs []podman.Container) int {
 	n := 0
 	for _, c := range ctrs {
 		if !c.IsInfra {
-			n += c.Binds
+			n += c.External
 		}
 	}
 	return n

@@ -36,11 +36,13 @@ type Container struct {
 	PodName string
 	IsInfra bool
 	Pid     int // host PID of the main process, 0 if not running
-	// Binds is the number of bind mounts (host paths mounted in).
-	Binds   int
-	Ports   []Port
-	Labels  map[string]string
-	Created time.Time
+	// External is the number of mounts whose data lives outside Podman's
+	// volume directory: bind mounts and volumes backed by another host
+	// directory or share (see external.go).
+	External int
+	Ports    []Port
+	Labels   map[string]string
+	Created  time.Time
 	// Started is when the container was last started (podman ps StartedAt);
 	// zero when it never ran.
 	Started time.Time

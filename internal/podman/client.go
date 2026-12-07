@@ -77,9 +77,9 @@ type Client struct {
 	stats statsCache
 	disk  diskScanner
 
-	// Bind mount counts per container ID (see binds.go).
-	bindMu    sync.Mutex
-	bindCache map[string]int
+	// External mount detection (see external.go).
+	extMu sync.Mutex
+	ext   extState
 }
 
 // ownerEntry caches a helper lookup, valid while the pod's member PIDs and
@@ -157,7 +157,7 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	c.fillOwners(ctx, snap.Pods)
-	c.fillBinds(ctx, &snap)
+	c.fillExternal(ctx, &snap)
 	c.fillTraefik(ctx, &snap)
 	c.fillDescriptions(ctx, &snap)
 	c.fillStats(ctx, &snap)

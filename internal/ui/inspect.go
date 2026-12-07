@@ -340,13 +340,26 @@ func mountLines(mounts []podman.Mount, sizes map[string]int64, ctr string) []inf
 		if opts := mountOptions(mt.Options); opts != "" {
 			s += "  " + styleDim.Render(opts)
 		}
+		if mt.External {
+			s += "  " + styleErr.Render(extMark+" outside podman storage")
+		}
+		// host is where the data lives: a volume's device= directory or
+		// share, else its directory in Podman's storage, or the bind source.
+		host := mt.HostPath
+		if host == "" {
+			host = mt.Source
+		}
 		l := infoLine{text: s}
-		if (mt.Type == "volume" || mt.Type == "bind") && mt.Source != "" {
-			l.path, l.key = mt.Source, "mnt:"+ctr+":"+mt.Destination
+		if (mt.Type == "volume" || mt.Type == "bind") && host != "" {
+			l.path, l.key = host, "mnt:"+ctr+":"+mt.Destination
 		}
 		out = append(out, l)
-		if mt.Type == "volume" && mt.Source != "" && mt.Source != mountSource(mt) {
-			out = append(out, infoLine{text: strings.Repeat(" ", 8) + styleDim.Render("└ host "+mt.Source)})
+		if mt.Type == "volume" && host != "" && host != mountSource(mt) {
+			st := styleDim
+			if mt.External {
+				st = styleErr
+			}
+			out = append(out, infoLine{text: strings.Repeat(" ", 8) + st.Render("└ host "+host)})
 		}
 	}
 	return out

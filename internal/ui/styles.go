@@ -64,8 +64,9 @@ func stateStyle(state string) lipgloss.Style {
 
 // healthMark is the mark shown after the state of a container with a
 // health check.
-// bindMark flags a row with bind mounts in the list.
-const bindMark = "◆"
+// extMark flags a row with mounts stored outside Podman's volume
+// directory (bind mounts, device= volumes) in the list.
+const extMark = "◆"
 
 func healthMark(h string) string {
 	switch h {

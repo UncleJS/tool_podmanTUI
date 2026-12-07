@@ -42,7 +42,7 @@ func inspectModel(t *testing.T) (*Model, *fakeActions, *fakeInspector) {
 			Mounts: []podman.Mount{
 				{Type: "volume", Name: "demo-data", Source: "/home/u/.local/share/containers/storage/volumes/demo-data/_data", Destination: "/usr/share/nginx/html", RW: true},
 				{Type: "tmpfs", Source: "tmpfs", Destination: "/tmp", RW: true, Options: []string{"size=16m"}},
-				{Type: "bind", Source: "/etc/demo.conf", Destination: "/etc/nginx/conf.d/demo.conf"},
+				{Type: "bind", Source: "/etc/demo.conf", Destination: "/etc/nginx/conf.d/demo.conf", External: true},
 			},
 			Health:    &podman.Health{Status: "unhealthy", FailingStreak: 2, Log: []podman.HealthLog{{ExitCode: 1, Output: "connection refused"}}},
 			HealthCmd: "wget -q -O /dev/null http://127.0.0.1/",
@@ -84,7 +84,7 @@ func TestInfoInspectMember(t *testing.T) {
 		return s
 	}(), "\n"))
 	for _, want := range []string{
-		"demo-data", "→ /usr/share/nginx/html", "tmpfs", "size=16m", "/etc/demo.conf", " ro ",
+		"demo-data", "→ /usr/share/nginx/html", extMark + " outside podman storage", "tmpfs", "size=16m", "/etc/demo.conf", " ro ",
 		"unhealthy", "failing streak 2", "connection refused", "wget -q",
 		"shared with pod demo", "10.88.0.5/16", "gw 10.88.0.1",
 	} {
@@ -274,14 +274,14 @@ func TestMountHostPaths(t *testing.T) {
 	}
 }
 
-func TestBindMarkInList(t *testing.T) {
+func TestExternalMarkInList(t *testing.T) {
 	m, src, _, _ := newTestModel(t)
-	src.snap.Pods[0].Containers[1].Binds = 2 // demo-web
+	src.snap.Pods[0].Containers[1].External = 2 // demo-web
 	run(m, m.fetch())
 	marked := map[string]bool{}
 	for _, l := range strings.Split(ansi.Strip(m.View()), "\n") {
 		for _, n := range []string{"demo ", "demo-web", "demo-tcp", "redis"} {
-			if strings.Contains(l, n) && strings.Contains(l, bindMark) {
+			if strings.Contains(l, n) && strings.Contains(l, extMark) {
 				marked[strings.TrimSpace(n)] = true
 			}
 		}
@@ -290,7 +290,7 @@ func TestBindMarkInList(t *testing.T) {
 		t.Fatalf("bind marks %v:\n%s", marked, ansi.Strip(m.View()))
 	}
 	selectRow(t, m, "demo-web")
-	if v := ansi.Strip(m.View()); !strings.Contains(v, bindMark+" 2 bind mounts") {
+	if v := ansi.Strip(m.View()); !strings.Contains(v, extMark+" 2 mounts outside podman storage") {
 		t.Fatalf("detail lacks bind count:\n%s", v)
 	}
 }
