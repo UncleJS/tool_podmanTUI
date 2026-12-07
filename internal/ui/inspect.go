@@ -130,8 +130,9 @@ func (m *Model) infoInspect(r Row, ruleW int) []infoLine {
 			}
 			any = true
 			add(styleText.Bold(true).Render(in.Name))
-			for _, l := range mountLines(in.Mounts, sizes) {
-				add("  " + l)
+			for _, l := range mountLines(in.Mounts, sizes, in.Name) {
+				l.text = "  " + l.text
+				out = append(out, l)
 			}
 		}
 		if !any {
@@ -141,9 +142,7 @@ func (m *Model) infoInspect(r Row, ruleW int) []infoLine {
 		if len(ctrs[0].Mounts) == 0 {
 			add(styleDim.Render("no mounts"))
 		}
-		for _, l := range mountLines(ctrs[0].Mounts, sizes) {
-			add(l)
-		}
+		out = append(out, mountLines(ctrs[0].Mounts, sizes, ctrs[0].Name)...)
 	}
 
 	add("")
@@ -313,14 +312,17 @@ func mountSource(mt podman.Mount) string {
 }
 
 // mountLines are one aligned line per mount: type, source, destination,
-// rw/ro, the volume size (from the disk scan) and the options.
-func mountLines(mounts []podman.Mount, sizes map[string]int64) []string {
+// rw/ro, the volume size (from the disk scan) and the options. A named
+// volume gets a second line with its directory on the host. Volume and
+// bind mount lines are selectable: enter/y copy the host path. ctr keys
+// the selection so it survives refreshes.
+func mountLines(mounts []podman.Mount, sizes map[string]int64, ctr string) []infoLine {
 	srcW, dstW := 1, 1
 	for _, mt := range mounts {
 		srcW = max(srcW, min(48, lipgloss.Width(mountSource(mt))))
 		dstW = max(dstW, min(40, lipgloss.Width(mt.Destination)))
 	}
-	var out []string
+	var out []infoLine
 	for _, mt := range mounts {
 		mode := styleOK.Render("rw")
 		if !mt.RW {
@@ -338,7 +340,14 @@ func mountLines(mounts []podman.Mount, sizes map[string]int64) []string {
 		if opts := mountOptions(mt.Options); opts != "" {
 			s += "  " + styleDim.Render(opts)
 		}
-		out = append(out, s)
+		l := infoLine{text: s}
+		if (mt.Type == "volume" || mt.Type == "bind") && mt.Source != "" {
+			l.path, l.key = mt.Source, "mnt:"+ctr+":"+mt.Destination
+		}
+		out = append(out, l)
+		if mt.Type == "volume" && mt.Source != "" && mt.Source != mountSource(mt) {
+			out = append(out, infoLine{text: strings.Repeat(" ", 8) + styleDim.Render("└ host "+mt.Source)})
+		}
 	}
 	return out
 }

@@ -24,8 +24,12 @@ import (
 type infoLine struct {
 	text string
 	url  string
+	path string // host path of a mount: enter/y copy it
 	key  string
 }
+
+// selectable lines carry a URL to open or a host path to copy.
+func (l infoLine) selectable() bool { return l.url != "" || l.path != "" }
 
 // Column caps of the route table.
 const (
@@ -92,7 +96,7 @@ func (m *Model) rebuildInfo() {
 	cur := -1
 	if m.infoSelKey != "" {
 		for i, l := range m.infoLines {
-			if l.url != "" && l.key == m.infoSelKey {
+			if l.selectable() && l.key == m.infoSelKey {
 				cur = i
 				break
 			}
@@ -115,7 +119,7 @@ func (m *Model) rebuildInfo() {
 func (m *Model) infoSelectable() []int {
 	var out []int
 	for i, l := range m.infoLines {
-		if l.url != "" {
+		if l.selectable() {
 			out = append(out, i)
 		}
 	}
@@ -216,7 +220,7 @@ func (m *Model) infoScroll(delta int) {
 }
 
 func (m *Model) infoSelected() (infoLine, bool) {
-	if m.infoCur < 0 || m.infoCur >= len(m.infoLines) || m.infoLines[m.infoCur].url == "" {
+	if m.infoCur < 0 || m.infoCur >= len(m.infoLines) || !m.infoLines[m.infoCur].selectable() {
 		return infoLine{}, false
 	}
 	return m.infoLines[m.infoCur], true
@@ -225,8 +229,11 @@ func (m *Model) infoSelected() (infoLine, bool) {
 func (m *Model) infoUse(copyIt bool) tea.Cmd {
 	l, ok := m.infoSelected()
 	if !ok {
-		m.setStatus("nothing selected: no published URL in this view", true)
+		m.setStatus("nothing selected: no published URL or mount in this view", true)
 		return nil
+	}
+	if l.url == "" {
+		return m.copyText(l.path, "copied "+l.path+" (OSC 52)")
 	}
 	return m.useLink(LinkInfo{Link: urls.Link{URL: l.url}}, copyIt)
 }
@@ -296,7 +303,7 @@ func (m *Model) mouseInfo(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	li := m.infoHits[y]
-	if li < 0 || li >= len(m.infoLines) || m.infoLines[li].url == "" {
+	if li < 0 || li >= len(m.infoLines) || !m.infoLines[li].selectable() {
 		return m, nil
 	}
 	k := "info:" + m.infoLines[li].key
@@ -340,7 +347,7 @@ func (m *Model) viewInfo() string {
 			continue
 		}
 		l := m.infoLines[i]
-		if i == m.infoCur && l.url != "" {
+		if i == m.infoCur && l.selectable() {
 			out = append(out, styleSelected.Render(fit("▶ "+ansi.Strip(l.text), w)))
 		} else {
 			out = append(out, clip(strings.Repeat(" ", infoGutter)+l.text, w))

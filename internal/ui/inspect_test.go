@@ -40,7 +40,7 @@ func inspectModel(t *testing.T) (*Model, *fakeActions, *fakeInspector) {
 			ID: "web11111", Name: "demo-web", Status: "running", NetworkMode: "container:infra111",
 			StartedAt: time.Date(2026, 11, 8, 14, 5, 9, 0, time.UTC),
 			Mounts: []podman.Mount{
-				{Type: "volume", Name: "demo-data", Destination: "/usr/share/nginx/html", RW: true},
+				{Type: "volume", Name: "demo-data", Source: "/home/u/.local/share/containers/storage/volumes/demo-data/_data", Destination: "/usr/share/nginx/html", RW: true},
 				{Type: "tmpfs", Source: "tmpfs", Destination: "/tmp", RW: true, Options: []string{"size=16m"}},
 				{Type: "bind", Source: "/etc/demo.conf", Destination: "/etc/nginx/conf.d/demo.conf"},
 			},
@@ -236,5 +236,40 @@ func TestInspectErrorReplacesOldData(t *testing.T) {
 	}
 	if v := strings.Join(s, "\n"); !strings.Contains(v, "podman inspect failed") || strings.Contains(v, "no mounts") {
 		t.Fatalf("error not shown:\n%s", v)
+	}
+}
+
+func TestMountHostPaths(t *testing.T) {
+	m, _, _ := inspectModel(t)
+	selectRow(t, m, "demo-web")
+	press(m, "i")
+	vol := "/home/u/.local/share/containers/storage/volumes/demo-data/_data"
+	var paths []string
+	shown := false
+	for _, l := range m.infoLines {
+		if l.path != "" {
+			paths = append(paths, l.path)
+		}
+		if strings.Contains(ansi.Strip(l.text), "└ host "+vol) {
+			shown = true
+		}
+	}
+	if !shown {
+		t.Fatal("volume host path not shown")
+	}
+	if strings.Join(paths, ",") != vol+",/etc/demo.conf" {
+		t.Fatalf("selectable mount paths %v", paths)
+	}
+	for i, l := range m.infoLines {
+		if l.path == vol {
+			m.infoSetCur(i)
+		}
+	}
+	if m.infoLines[m.infoCur].path != vol {
+		t.Fatal("cannot select the volume line")
+	}
+	press(m, "y")
+	if m.status != "copied "+vol+" (OSC 52)" {
+		t.Fatalf("status %q", m.status)
 	}
 }
