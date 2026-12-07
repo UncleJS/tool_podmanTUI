@@ -64,6 +64,9 @@ func stateStyle(state string) lipgloss.Style {
 
 // healthMark is the mark shown after the state of a container with a
 // health check.
+// bindMark flags a row with bind mounts in the list.
+const bindMark = "◆"
+
 func healthMark(h string) string {
 	switch h {
 	case "healthy":
@@ -87,4 +90,12 @@ func healthStyle(h string) lipgloss.Style {
 		return styleWarn
 	}
 	return styleDim
+}
+
+// plural picks one or many by n.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }

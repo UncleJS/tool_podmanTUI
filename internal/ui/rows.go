@@ -36,7 +36,10 @@ type Row struct {
 	Status string // container human status ("Up 8 hours")
 	// Health is healthy, unhealthy, starting or "" (no health check); on a
 	// pod row it is the worst of its members.
-	Health  string
+	Health string
+	// Binds is the number of bind mounts; on a pod row the sum over its
+	// members.
+	Binds   int
 	Image   string
 	Unit    string
 	PodID   string
@@ -167,14 +170,14 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 			Kind: RowPod, ID: p.ID, Name: p.Name, State: p.Status, Unit: p.Unit,
 			Description: p.Description, Created: p.Created, Started: p.Started, Labels: p.Labels, Ports: p.Ports, LinkPorts: p.Ports,
 			Owners: p.Owners, Members: total, Collapsed: hide, Stats: p.Stats, Disk: p.Disk,
-			Health: PodHealth(p.Containers),
+			Health: PodHealth(p.Containers), Binds: PodBinds(p.Containers),
 		})
 		if hide {
 			continue
 		}
 		for i, c := range members {
 			rows = append(rows, Row{
-				Kind: RowMember, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status, Health: c.Health,
+				Kind: RowMember, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status, Health: c.Health, Binds: c.Binds,
 				Image: c.Image, Unit: c.Unit, PodID: p.ID, PodName: p.Name,
 				Description: ContainerDescription(c), Created: c.Created, Started: c.Started, Labels: c.Labels, LinkPorts: p.Ports, Owners: p.Owners,
 				Last: i == len(members)-1, Stats: c.Stats, Disk: c.Disk,
@@ -192,7 +195,7 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 			continue
 		}
 		rows = append(rows, Row{
-			Kind: RowContainer, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status, Health: c.Health,
+			Kind: RowContainer, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status, Health: c.Health, Binds: c.Binds,
 			Image: c.Image, Unit: c.Unit, Created: c.Created, Started: c.Started, Labels: c.Labels,
 			Description: ContainerDescription(c), Ports: c.Ports, LinkPorts: c.Ports,
 			Stats: c.Stats, Disk: c.Disk,
@@ -212,6 +215,18 @@ func healthRank(h string) int {
 		return 3
 	}
 	return 0
+}
+
+// PodBinds is the number of bind mounts of the pod's members (infra
+// excluded).
+func PodBinds(ctrs []podman.Container) int {
+	n := 0
+	for _, c := range ctrs {
+		if !c.IsInfra {
+			n += c.Binds
+		}
+	}
+	return n
 }
 
 // PodHealth is the worst health of the pod's member containers ("" when

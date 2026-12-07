@@ -76,6 +76,10 @@ type Client struct {
 	// Resource usage (see stats.go and disk.go).
 	stats statsCache
 	disk  diskScanner
+
+	// Bind mount counts per container ID (see binds.go).
+	bindMu    sync.Mutex
+	bindCache map[string]int
 }
 
 // ownerEntry caches a helper lookup, valid while the pod's member PIDs and
@@ -153,6 +157,7 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	c.fillOwners(ctx, snap.Pods)
+	c.fillBinds(ctx, &snap)
 	c.fillTraefik(ctx, &snap)
 	c.fillDescriptions(ctx, &snap)
 	c.fillStats(ctx, &snap)

@@ -46,6 +46,7 @@ A terminal UI that lists your rootless Podman pods and containers and turns thei
 - Live log view (`podman logs -f`) with timestamps in `yyyy-MM-dd HH:mm:ss`; `t` switches the window (last 200 lines, since 10m, 1h, 24h, all).
 - Mounts, networks and state from `podman inspect` in the info view: every volume, bind and tmpfs mount with its destination, `rw`/`ro`, options and volume size, plus the host directory of each volume and bind mount (select the line and press `y` to copy it); network IPs, gateway and MAC (a pod member shows its pod's shared network); exit code, OOM kill, restart count and finish time.
 - Health checks: a mark in the `STATE` column (`♥` healthy, `✗` unhealthy, `…` starting; a pod shows its worst member), the check command and its last runs in the info view, and `H` to run the check now.
+- Bind mount warning: a red `◆` after the name marks a container that mounts host paths (bind mounts), and a pod with such a member; the detail pane shows the count (`◆ 1 bind mount`) and the info view the paths. Named volumes and tmpfs are not flagged. Mounts are read once per container ID with `podman inspect` and cached, since they can only change when the container is re-created.
 - Event stream (`podman events`): `e` for the selected pod or container, `E` for everything, with a category filter (`f`) and a time window (`t`).
 - Raw `podman inspect` JSON (`J`) in a scrollable pager; `y` copies it.
 - Filter by text, or toggle between running-only and all.

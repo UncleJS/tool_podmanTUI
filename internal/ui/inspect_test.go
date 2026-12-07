@@ -273,3 +273,24 @@ func TestMountHostPaths(t *testing.T) {
 		t.Fatalf("status %q", m.status)
 	}
 }
+
+func TestBindMarkInList(t *testing.T) {
+	m, src, _, _ := newTestModel(t)
+	src.snap.Pods[0].Containers[1].Binds = 2 // demo-web
+	run(m, m.fetch())
+	marked := map[string]bool{}
+	for _, l := range strings.Split(ansi.Strip(m.View()), "\n") {
+		for _, n := range []string{"demo ", "demo-web", "demo-tcp", "redis"} {
+			if strings.Contains(l, n) && strings.Contains(l, bindMark) {
+				marked[strings.TrimSpace(n)] = true
+			}
+		}
+	}
+	if !marked["demo"] || !marked["demo-web"] || marked["demo-tcp"] || marked["redis"] {
+		t.Fatalf("bind marks %v:\n%s", marked, ansi.Strip(m.View()))
+	}
+	selectRow(t, m, "demo-web")
+	if v := ansi.Strip(m.View()); !strings.Contains(v, bindMark+" 2 bind mounts") {
+		t.Fatalf("detail lacks bind count:\n%s", v)
+	}
+}

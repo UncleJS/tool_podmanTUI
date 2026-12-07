@@ -36,6 +36,8 @@ type Container struct {
 	PodName string
 	IsInfra bool
 	Pid     int // host PID of the main process, 0 if not running
+	// Binds is the number of bind mounts (host paths mounted in).
+	Binds   int
 	Ports   []Port
 	Labels  map[string]string
 	Created time.Time
