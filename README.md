@@ -301,6 +301,8 @@ scripts/start.sh    # start the demo pod as a test target (after install.sh --de
 
 The `Containerfile` has these stages: `deps` (module download), `test` (`go vet` + `go test`), `build` (static binary with the version from `git describe`) and `final` (`scratch` with `/podmantui`). All Go sources carry an SPDX `AGPL-3.0-or-later` header.
 
+Branches: `main` is the default branch and holds the reviewed code. All work is committed and pushed to `development`; changes reach `main` only through a pull request from `development` into `main`, which is merged by a person on GitHub.
+
 [↑ Back to TOC](#table-of-contents)
 
 ## License
