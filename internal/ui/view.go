@@ -409,7 +409,11 @@ func (m *Model) renderRow(i int, r Row, w int, lay layout) string {
 	cpu, mem, disk := usageCells(r.Stats, r.Disk, rowRunning(r), sel)
 	uptime := uptimeCell(r.Started, rowRunning(r), m.cfg.Now(), sel)
 	if sel {
-		line := lay.line(cells{name, r.State, cpu, mem, disk, uptime, image, ports, created})
+		state := r.State
+		if mk := healthMark(r.Health); mk != "" {
+			state += " " + mk
+		}
+		line := lay.line(cells{name, state, cpu, mem, disk, uptime, image, ports, created})
 		return styleSelected.Render(fit("▶ "+line, w))
 	}
 	switch r.Kind {
@@ -423,7 +427,11 @@ func (m *Model) renderRow(i int, r Row, w int, lay layout) string {
 	if r.Kind == RowPod {
 		image = styleDim.Render(image)
 	}
-	line := lay.line(cells{name, stateStyle(r.State).Render(r.State), cpu, mem, disk, uptime, image, ports, styleDim.Render(created)})
+	state := stateStyle(r.State).Render(r.State)
+	if mk := healthMark(r.Health); mk != "" {
+		state += " " + healthStyle(r.Health).Render(mk)
+	}
+	line := lay.line(cells{name, state, cpu, mem, disk, uptime, image, ports, styleDim.Render(created)})
 	return strings.Repeat(" ", cursorW) + line
 }
 
@@ -578,6 +586,9 @@ func (m *Model) detailLines(r Row, w int, self string) ([]string, map[int]LinkIn
 		unit = "none (podman)"
 	}
 	info = append(info, "unit "+unit)
+	if r.Kind == RowPod && r.Health != "" {
+		info = append(info, "health "+healthStyle(r.Health).Render(r.Health))
+	}
 	if r.Description != "" {
 		info = append(info, styleText.Bold(true).Render(ansi.Truncate(r.Description, maxDescW, "…")))
 	}
@@ -662,19 +673,4 @@ func (m *Model) viewHelp(w int) string {
 		lines[i] = clip(l, w)
 	}
 	return strings.Join(lines, "\n")
-}
-
-func (m *Model) viewLogs() string {
-	w := max(m.width, 20)
-	state := "following"
-	if !m.logFollow {
-		state = "paused (end/f follows)"
-	}
-	if m.logEnded {
-		state = "ended"
-	}
-	head := styleHeaderBar.Width(w).MaxWidth(w).Render(clip(" "+styleTitle.Render(m.logTitle)+styleDim.Render(" │ ")+state+styleDim.Render(fmt.Sprintf(" │ %d lines", len(m.logLines))), w))
-	m.help.Width = w
-	foot := clip(m.help.ShortHelpView(m.lkey.ShortHelp()), w)
-	return head + "\n" + m.logView.View() + "\n" + foot
 }

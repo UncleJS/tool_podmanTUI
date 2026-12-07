@@ -17,6 +17,7 @@ A terminal UI that lists your rootless Podman pods and containers and turns thei
   - [Keybindings](#keybindings)
   - [Mouse](#mouse)
   - [Info view](#info-view)
+  - [Logs, events and inspect JSON](#logs-events-and-inspect-json)
   - [Flags](#flags)
 - [Scripts](#scripts)
   - [Uninstall flags](#uninstall-flags)
@@ -40,7 +41,11 @@ A terminal UI that lists your rootless Podman pods and containers and turns thei
 - URLs are OSC 8 hyperlinks (Ctrl-click in modern terminals); open one in the browser with `xdg-open`, or copy it with OSC 52 (no clipboard tool needed).
 - URL host switches between `localhost`, the LAN IP and the hostname.
 - Start, stop and restart pods and containers. Quadlet-managed ones go through `systemctl --user` so systemd state stays consistent.
-- Live log view (`podman logs -f`) with timestamps in `yyyy-MM-dd HH:mm:ss`.
+- Live log view (`podman logs -f`) with timestamps in `yyyy-MM-dd HH:mm:ss`; `t` switches the window (last 200 lines, since 10m, 1h, 24h, all).
+- Mounts, networks and state from `podman inspect` in the info view: every volume, bind and tmpfs mount with its destination, `rw`/`ro`, options and volume size; network IPs, gateway and MAC (a pod member shows its pod's shared network); exit code, OOM kill, restart count and finish time.
+- Health checks: a mark in the `STATE` column (`♥` healthy, `✗` unhealthy, `…` starting; a pod shows its worst member), the check command and its last runs in the info view, and `H` to run the check now.
+- Event stream (`podman events`): `e` for the selected pod or container, `E` for everything, with a category filter (`f`) and a time window (`t`).
+- Raw `podman inspect` JSON (`J`) in a scrollable pager; `y` copies it.
 - Filter by text, or toggle between running-only and all.
 
 [↑ Back to TOC](#table-of-contents)
@@ -115,7 +120,11 @@ The details show one usage line for the selected pod or container, for example `
 | `x` | Stop the pod / container (asks for confirmation) |
 | `R` | Restart the pod / container (asks for confirmation) |
 | `l` | Show logs |
-| `i` | Info view: description, proxy routes, members and ports of the selected pod / container |
+| `e` | Show events of the selected pod / container |
+| `E` | Show all events |
+| `J` | Show `podman inspect` JSON (`podman pod inspect` for a pod) |
+| `H` | Run the health check now (on a pod: every member that has one) |
+| `i` | Info view: description, state, health, mounts, networks, proxy routes, members and ports of the selected pod / container |
 | `h` | Cycle the URL host: localhost, LAN IP, hostname |
 | `a` | Toggle running-only / all |
 | `S` | Cycle the sort order: name, CPU, memory, disk |
@@ -147,6 +156,9 @@ Press `i` on a pod or container to open a full-screen, scrollable view of it. It
 
 - **Header:** kind and name, description, state, unit and ID (image for containers).
 - **Usage** (when there is data): CPU now and on average since start, `of 16 CPUs` (100% = one core); memory use, limit and percent; PIDs; block I/O and network totals with their rates; disk: the total (writable layer + volumes), the writable layer, the image + writable layer, and each named volume with its size (largest first, `?` when unknown), plus when it was scanned (`scanned 2026-11-11 20:01:05`, local time). A pod shows its sums and all of its volumes.
+- **State** (from `podman inspect`, read when the view opens and on every refresh): status, exit code (in red when non-zero), restart count, start and finish time, an OOM-kill note and podman's error text. **Health**: status, failing streak, the check command and its last three runs (time, exit code, duration, output). A pod shows one line per member: name, state, exit code (`137 OOM`), restarts and health.
+- **Mounts:** one line per mount: type (`volume`, `bind`, `tmpfs`), source (volume name or host path), `→` destination, `rw` / `ro`, the volume size from the disk scan, and the options that matter (`size=16m`, `nosuid`, …). A pod lists the mounts of each member under its name.
+- **Network:** each network with its IP/prefix, IPv6, gateway, MAC and aliases. Pod members share their pod's network namespace, so they show the infra container's networks (`shared with pod …`). `pasta`, `slirp4netns`, `host` and `none` modes have no addresses of their own and show the mode with a short explanation.
 - **Routes**, for each running Traefik container, sorted by port. Traefik serves TLS routers over TLS and the others over plain HTTP on the same port, so each entrypoint is split into a plain block (`http://…`) and a TLS block (`https://…`, marked `(TLS)` when the port has both). The block header is the URL that reaches it from this host (the published host port, so `39043` → `https://127.0.0.1:39043/` when the port is pinned to `127.0.0.1`) and the entrypoint name, plus an entrypoint-wide redirect such as `→ https :39043`. When two entrypoints carry exactly the same TLS routes (routers on both `web` and `websecure`), they are listed once, under the entrypoint that has no plain routes (else `websecure`, else the lowest port), and the other shows a single line such as `https://127.0.0.1:39080/  web (TLS)  same 17 routes as websecure`. Under each header, one line per route, highest priority first:
   - the path (or `host <name>` for a `Host()` rule that needs DNS);
   - the service: `traefik dashboard`, `traefik noop`, or `→ … (redirect)` for redirect-only routes. A redirectRegex replacement drops its leading `${1}` (the original scheme and host) and shows other captures as `…`, so `${1}/idp/if/user/` reads `→ /idp/if/user/ (redirect)`;
@@ -163,8 +175,29 @@ Press `i` on a pod or container to open a full-screen, scrollable view of it. It
 | `pgup` / `pgdn`, `home` / `end` | Scroll a page, jump to the top / bottom |
 | `enter` / `o` | Open the selected URL |
 | `y` | Copy the selected URL (OSC 52) |
+| `J` | Show the `podman inspect` JSON |
+| `l` / `e` | Show the logs / events |
+| `H` | Run the health check now |
 | Click a URL line | Select it; click it again (or double-click) to open it |
 | `esc` / `q` / `i` | Back to the list |
+
+`esc` in the JSON, log or event view opened from here returns to the info view.
+
+[↑ Back to TOC](#table-of-contents)
+
+### Logs, events and inspect JSON
+
+`l`, `e`, `E` and `J` open a full-screen pager. The header shows what it follows, the window and the line or event count.
+
+| View | Command | Keys |
+|------|---------|------|
+| Logs (`l`) | `podman [pod] logs -f --timestamps` | `t` cycles the window: last 200 lines (default), since 10m, 1h, 24h, all. `end` / `f` follows the tail. |
+| Events (`e`, `E`) | `podman events --format json --since 30m [--filter container=<name>\|pod=<name>]` | `t` cycles `--since`: 10m, 30m (default), 1h, 24h. `f` cycles the filter: all but health checks (default), lifecycle (create, start, stop, died, oom, remove, …), health checks, images/volumes/networks, all. `end` follows. |
+| Inspect (`J`) | `podman inspect --type container` / `podman pod inspect` | `home` jumps to the top, `y` copies the whole JSON (OSC 52). |
+
+Each event is one line: `2026-11-08 14:05:09  container  died           web  exit 137` (local time), coloured by what happened (red for `died`/`oom`/`kill` and failed health checks). Health checks run every interval on every container that has one, so the default filter hides them; the count in the header (`5 of 12 events`) says how many are hidden. Events are filtered by name, so a container or pod that Quadlet re-creates on restart (with a new ID) stays in view. All views scroll with the arrow keys, `pgup` / `pgdn` and the wheel; `esc` / `q` goes back.
+
+[↑ Back to TOC](#table-of-contents)
 
 ### Flags
 
@@ -211,10 +244,11 @@ The units in `quadlet/` define a small pod (`podmantui-demo`, systemd unit `podm
 | Unit | Container | Published port |
 |------|-----------|----------------|
 | `podmantui-demo.pod` | pod `podmantui-demo` | `10220` -> `80`, `10221` -> `9000` |
-| `podmantui-demo-web.container` | `nginx:1.30-alpine` | `http://localhost:10220/` (shows as `HTTP 200`, listener `podmantui-demo-web`) |
+| `podmantui-demo-web.container` | `nginx:1.30-alpine` with the `podmantui-demo-data` volume on `/usr/share/nginx/html`, a 16 MB tmpfs on `/tmp` and a `wget` health check every 30 s | `http://localhost:10220/` (shows as `HTTP 200`, listener `podmantui-demo-web`) |
 | `podmantui-demo-tcp.container` | `alpine:3.24` running `nc` | `localhost:10221` (plain TCP, shows as `TCP`, listener `podmantui-demo-tcp`) |
+| `podmantui-demo-data.volume` | named volume `podmantui-demo-data` (nginx web root; Podman copies the image's files into it on first use) | – |
 
-The demo units have no `[Install]` section, so they never start on login; use `scripts/start.sh`. They are only installed by `scripts/install.sh --demo`.
+The demo units have no `[Install]` section, so they never start on login; use `scripts/start.sh`. They are only installed by `scripts/install.sh --demo`. The volume is kept by `scripts/uninstall.sh` unless `--purge` is given (with `JOB=<slug>`, only that instance's `podmantui-demo-data-<slug>`).
 
 [↑ Back to TOC](#table-of-contents)
 
@@ -244,6 +278,7 @@ JOB=try PORT_OFFSET=1000 scripts/uninstall.sh --purge --remove-quadlets
 - **Which container serves a pod port:** Podman publishes a pod's ports on its infra container, so `podman ps` doesn't say which member listens. podmanTUI reads the pod's socket table from `/proc/<pid>/net/{tcp,tcp6,udp,udp6}` of a member (all members share the network namespace). It then matches the listening socket inodes against the `/proc/<pid>/fd` links of each member's processes (from the container's `cgroup.procs`). For containers that run as root inside the container this needs no extra Podman calls, because their processes run under your own UID. Containers that run as a non-root user (for example MariaDB or a `USER app` image) map to subordinate UIDs on the host, and the kernel won't let you read their `/proc/<pid>/fd`. For those pods podmanTUI re-runs the lookup as `podman unshare podmantui __podmantui-owners name=pid …`, which is root inside your rootless user namespace, and caches the result until the pod's processes or listening ports change. If the listener still can't be found (for example the container is stopped), the port shows `?`.
 - **Reverse-proxy routes:** for a running Traefik container podmanTUI reads its static and dynamic configuration through `/proc/<pid>/root` with Go's `os.Root`, so symlinks inside the container can't escape to host files. When Traefik runs as a non-root user and its files aren't readable that way, it falls back to `podman unshare`. It understands the file provider (YAML), the CLI flags and `traefik.*` container labels. TOML config, Go templates and the Kubernetes/Consul providers aren't supported; TOML files and templates it finds are listed with `!` in the info view. Traefik's live API isn't used, because it is normally behind authentication. A route's backend on `127.0.0.1` is matched to the pod member listening on that port; any other backend host is matched to a container name.
 - **Resource usage:** every refresh runs `podman stats --no-stream`. CPU is the delta of the container's CPU time between two refreshes divided by the time between them, in percent of one core; the first refresh has no previous sample, so it shows the average since the container started (marked `avg`). Block I/O and network rates are deltas the same way. Disk use comes from `podman ps --size` (the writable layer and image + writable layer), `podman inspect` (which named volumes a container mounts) and `podman system df -v` (volume sizes and the storage totals). That scan is slow on large stores, so it runs in the background about every 60 s and the last result is shown meanwhile. The host filesystem size comes from `statfs` on Podman's graph root.
+- **Inspect, health and events:** the info view runs one `podman inspect --type container` for the row (for a pod: its members plus the infra container, whose network namespace they share) when it opens and on every refresh while it is open; the list itself costs no extra calls, because the health mark comes from the `(healthy)` / `(unhealthy)` / `(starting)` suffix of `podman ps` `Status`. Podman lists `--tmpfs` / Quadlet `Tmpfs=` mounts under `HostConfig.Tmpfs`, not `Mounts`, so both are read. `H` runs `podman healthcheck run`. The event view streams `podman events --format json` and filters categories in podmanTUI, so changing the filter needs no new stream.
 - **Descriptions:** from `systemctl --user show -p Description <unit>` for Quadlet-managed pods and containers, else from the OCI image labels `org.opencontainers.image.title` and `org.opencontainers.image.description`.
 - **Quadlet awareness:** containers started by Quadlet carry the `PODMAN_SYSTEMD_UNIT` label. For those, start/stop/restart run `systemctl --user <verb> <unit>`; everything else uses `podman [pod] start|stop|restart`.
 - **HTTP probe:** a small worker pool tries `GET http://` and then `https://` (certificate not verified) on each port with a 1 s timeout and caches the result for 30 s. Ports that answer HTTP(S) are frontends; open ports that do not are `TCP`.

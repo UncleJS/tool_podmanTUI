@@ -34,22 +34,34 @@ type Prober interface {
 type Actions interface {
 	OpenURL(url string) error
 	Lifecycle(ctx context.Context, verb string, t actions.Target) error
-	StreamLogs(ctx context.Context, id string) (<-chan string, error)
-	StreamPodLogs(ctx context.Context, id string) (<-chan string, error)
+	StreamLogs(ctx context.Context, id string, opt actions.LogOptions) (<-chan string, error)
+	StreamPodLogs(ctx context.Context, id string, opt actions.LogOptions) (<-chan string, error)
+	StreamEvents(ctx context.Context, opt actions.EventOptions) (<-chan string, error)
+	Healthcheck(ctx context.Context, id string) (string, error)
+	InspectJSON(ctx context.Context, t actions.Target) ([]byte, error)
+}
+
+// Inspector reads `podman inspect` details of containers. *podman.Client
+// implements it.
+type Inspector interface {
+	Inspect(ctx context.Context, ids []string) (map[string]podman.Inspect, error)
 }
 
 // Config configures a Model.
 type Config struct {
-	Source   podman.Source
-	Prober   Prober        // nil: no probing
-	Actions  Actions       // nil: actions.Default
-	Interval time.Duration // refresh interval, default 2s
-	ShowAll  bool          // start with all (not only running) objects
-	HostMode urls.HostMode // initial URL host mode
-	Hosts    urls.Hosts    // detected LAN IP / host name
-	Version  string
-	Out      io.Writer // where OSC 52 sequences go, default os.Stdout
-	Now      func() time.Time
+	Source  podman.Source
+	Prober  Prober  // nil: no probing
+	Actions Actions // nil: actions.Default
+	// Inspector supplies the info view's state, mounts and networks; nil
+	// uses Source when it implements Inspector.
+	Inspector Inspector
+	Interval  time.Duration // refresh interval, default 2s
+	ShowAll   bool          // start with all (not only running) objects
+	HostMode  urls.HostMode // initial URL host mode
+	Hosts     urls.Hosts    // detected LAN IP / host name
+	Version   string
+	Out       io.Writer // where OSC 52 sequences go, default os.Stdout
+	Now       func() time.Time
 	// Collapsed starts with all pods collapsed.
 	Collapsed bool
 	// Mouse tells the model that the program was started with mouse
@@ -127,6 +139,16 @@ type Model struct {
 	pickCursor int
 	pickCopy   bool
 
+	// Pager (modeLogs): logs, events or inspect JSON of pagerRow; Back
+	// returns to pagerBack.
+	pager     pagerKind
+	pagerRow  Row
+	pagerBack mode
+	logWin    int  // index into logWindows
+	evAll     bool // events of everything, not only pagerRow
+	evSince   int  // index into eventSince
+	evCat     int  // index into eventCats
+
 	logView   viewport.Model
 	logLines  []string
 	logTitle  string
@@ -147,6 +169,14 @@ type Model struct {
 	infoSelKey string
 	infoOffset int
 	infoHits   []int
+
+	// podman inspect of the info view's row (and its pod's infra
+	// container), keyed by container ID; inspKey is the info row it was
+	// read for.
+	insp       map[string]podman.Inspect
+	inspKey    string
+	inspErr    string
+	inspecting bool
 }
 
 // New builds a Model from cfg.
@@ -162,6 +192,11 @@ func New(cfg Config) *Model {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.Inspector == nil {
+		if in, ok := cfg.Source.(Inspector); ok {
+			cfg.Inspector = in
+		}
 	}
 	ti := textinput.New()
 	ti.Prompt = "/ "
@@ -202,6 +237,12 @@ type probeMsg struct{}
 type actionMsg struct {
 	verb, name string
 	err        error
+}
+
+type healthMsg struct {
+	name string
+	text string
+	err  bool
 }
 
 type statusMsg struct {
@@ -434,6 +475,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rebuild()
 		if m.mode == modeInfo {
 			m.rebuildInfo()
+			return m, tea.Batch(m.probe(), m.fetchInspect())
 		}
 		return m, m.probe()
 
@@ -456,6 +498,42 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.setStatus(msg.text, msg.isErr)
 		return m, nil
 
+	case healthMsg:
+		m.setStatus(msg.text, msg.err)
+		return m, m.fetch()
+
+	case inspectMsg:
+		m.inspecting = false
+		if msg.key != m.infoKey {
+			// for a row that is no longer shown; read the current one now
+			return m, m.fetchInspect()
+		}
+		m.inspKey = msg.key
+		if msg.err != nil {
+			// drop the old data: it may be of a container that is gone
+			m.insp, m.inspErr = nil, oneLine(msg.err.Error())
+		} else {
+			m.insp, m.inspErr = msg.data, ""
+		}
+		if m.mode == modeInfo {
+			m.rebuildInfo()
+		}
+		return m, nil
+
+	case jsonMsg:
+		if msg.gen != m.logGen || m.mode != modeLogs {
+			return m, nil
+		}
+		m.logEnded = true
+		if msg.err != nil {
+			m.appendLogs([]string{"-- " + oneLine(msg.err.Error()) + " --"})
+			return m, nil
+		}
+		m.appendLogs(strings.Split(strings.TrimRight(string(msg.data), "\n"), "\n"))
+		m.logFollow = false
+		m.logView.GotoTop()
+		return m, nil
+
 	case logStartMsg:
 		if msg.gen != m.logGen || m.mode != modeLogs {
 			return m, nil
@@ -474,7 +552,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.appendLogs(msg.lines)
 		if msg.closed {
 			m.logEnded = true
-			m.appendLogs([]string{"-- log stream ended --"})
+			m.appendLogs([]string{"-- stream ended --"})
 			return m, nil
 		}
 		return m, waitLogs(msg.gen, msg.ch)
@@ -566,8 +644,20 @@ func (m *Model) keyList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.askConfirm(actions.VerbRestart)
 	case key.Matches(msg, k.Logs):
 		return m, m.openLogs()
+	case key.Matches(msg, k.Events):
+		return m, m.openEvents(false)
+	case key.Matches(msg, k.AllEvents):
+		return m, m.openEvents(true)
+	case key.Matches(msg, k.Inspect):
+		if r, ok := m.selected(); ok {
+			return m, m.openJSON(r, modeList)
+		}
+	case key.Matches(msg, k.Health):
+		if r, ok := m.selected(); ok {
+			return m, m.runHealthcheck(r)
+		}
 	case key.Matches(msg, k.Info):
-		m.openInfo()
+		return m, m.openInfo()
 	case key.Matches(msg, k.Host):
 		m.hostMode = m.hostMode.Next()
 		m.setStatus("URL host: "+m.hostLabel(), false)
@@ -698,18 +788,7 @@ func (m *Model) openOrCopy(copyIt bool) tea.Cmd {
 func (m *Model) useLink(l LinkInfo, copyIt bool) tea.Cmd {
 	u := l.URL
 	if copyIt {
-		seq := actions.OSC52Copy(u)
-		if os.Getenv("TMUX") != "" {
-			seq = "\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\"
-		}
-		out := m.cfg.Out
-		m.setStatus("copied "+u+" (OSC 52)", false)
-		return func() tea.Msg {
-			if _, err := io.WriteString(out, seq); err != nil {
-				return statusMsg{text: "copy failed: " + err.Error(), isErr: true}
-			}
-			return nil
-		}
+		return m.copyText(u, "copied "+u+" (OSC 52)")
 	}
 	act := m.cfg.Actions
 	m.setStatus("opening "+u, false)
@@ -718,6 +797,22 @@ func (m *Model) useLink(l LinkInfo, copyIt bool) tea.Cmd {
 			return statusMsg{text: "open failed: " + oneLine(err.Error()), isErr: true}
 		}
 		return statusMsg{text: "opened " + u}
+	}
+}
+
+// copyText puts text on the clipboard with OSC 52 and shows done.
+func (m *Model) copyText(text, done string) tea.Cmd {
+	seq := actions.OSC52Copy(text)
+	if os.Getenv("TMUX") != "" {
+		seq = "\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\"
+	}
+	out := m.cfg.Out
+	m.setStatus(done, false)
+	return func() tea.Msg {
+		if _, err := io.WriteString(out, seq); err != nil {
+			return statusMsg{text: "copy failed: " + err.Error(), isErr: true}
+		}
+		return nil
 	}
 }
 
@@ -834,92 +929,6 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, m.openOrCopy(false)
 	}
 	return m, nil
-}
-
-// --- logs ---
-
-func (m *Model) openLogs() tea.Cmd {
-	r, ok := m.selected()
-	if !ok {
-		return nil
-	}
-	m.stopLogs()
-	m.logGen++
-	gen := m.logGen
-	ctx, cancel := context.WithCancel(context.Background())
-	m.logCancel = cancel
-	m.logLines = nil
-	m.logEnded = false
-	m.logFollow = true
-	m.logTitle = fmt.Sprintf("logs · %s %s", r.KindLabel(), r.Name)
-	m.mode = modeLogs
-	m.logView = viewport.New(m.width, m.logHeight())
-	m.logView.SetHorizontalStep(8)
-	m.logView.SetContent("")
-	act, t := m.cfg.Actions, r.Target()
-	return func() tea.Msg {
-		var ch <-chan string
-		var err error
-		if t.Kind == actions.KindPod {
-			ch, err = act.StreamPodLogs(ctx, t.ID)
-		} else {
-			ch, err = act.StreamLogs(ctx, t.ID)
-		}
-		return logStartMsg{gen: gen, ch: ch, err: err}
-	}
-}
-
-func (m *Model) stopLogs() {
-	if m.logCancel != nil {
-		m.logCancel()
-		m.logCancel = nil
-	}
-}
-
-func (m *Model) logHeight() int { return max(1, m.height-2) }
-
-func (m *Model) resizeLogs() {
-	if m.mode != modeLogs {
-		return
-	}
-	m.logView.Width = m.width
-	m.logView.Height = m.logHeight()
-	if m.logFollow {
-		m.logView.GotoBottom()
-	}
-}
-
-func (m *Model) appendLogs(lines []string) {
-	if len(lines) == 0 {
-		return
-	}
-	follow := m.logFollow || m.logView.AtBottom()
-	m.logLines = append(m.logLines, lines...)
-	if n := len(m.logLines); n > maxLogLines {
-		m.logLines = append([]string(nil), m.logLines[n-maxLogLines:]...)
-	}
-	m.logView.SetContent(strings.Join(m.logLines, "\n"))
-	if follow {
-		m.logView.GotoBottom()
-	}
-}
-
-func (m *Model) keyLogs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch {
-	case key.Matches(msg, m.lkey.Back):
-		m.stopLogs()
-		m.logGen++ // drop in-flight messages of this stream
-		m.mode = modeList
-		return m, nil
-	case key.Matches(msg, m.lkey.Follow):
-		m.logFollow = true
-		m.logView.GotoBottom()
-		return m, nil
-	}
-	var cmd tea.Cmd
-	m.logView, cmd = m.logView.Update(msg)
-	m.logFollow = m.logView.AtBottom()
-	return m, cmd
 }
 
 func oneLine(s string) string {

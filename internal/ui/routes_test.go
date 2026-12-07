@@ -384,7 +384,7 @@ func TestInfoViewRoutes(t *testing.T) {
 		"host idp.example.local", "(needs DNS)",
 		"! /etc/traefik/extra.toml: TOML is not supported",
 		"members", ctrForge, "(traefik)", "ports",
-		"↑↓ select · enter/o open · y copy · esc back",
+		"↑↓ select · enter/o open · y copy · J JSON · l logs · e events · H health check · esc back",
 	} {
 		if !strings.Contains(v, want) {
 			t.Errorf("info view missing %q\n%s", want, v)

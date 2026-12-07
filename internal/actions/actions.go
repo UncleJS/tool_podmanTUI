@@ -2,7 +2,8 @@
 // Copyright (C) 2026 UncleJS
 
 // Package actions runs user-triggered side effects: opening URLs, copying
-// to the clipboard via OSC 52, lifecycle verbs and log streaming.
+// to the clipboard via OSC 52, lifecycle verbs, health checks, inspect and
+// log and event streaming.
 package actions
 
 import (
@@ -14,6 +15,7 @@ import (
 	"io"
 	"net/url"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -85,13 +87,13 @@ func Lifecycle(ctx context.Context, verb string, t Target) error {
 }
 
 // StreamLogs follows a container's logs with the Default executor.
-func StreamLogs(ctx context.Context, id string) (<-chan string, error) {
-	return Default.StreamLogs(ctx, id)
+func StreamLogs(ctx context.Context, id string, opt LogOptions) (<-chan string, error) {
+	return Default.StreamLogs(ctx, id, opt)
 }
 
 // StreamPodLogs follows a pod's logs with the Default executor.
-func StreamPodLogs(ctx context.Context, id string) (<-chan string, error) {
-	return Default.StreamPodLogs(ctx, id)
+func StreamPodLogs(ctx context.Context, id string, opt LogOptions) (<-chan string, error) {
+	return Default.StreamPodLogs(ctx, id, opt)
 }
 
 // OpenURL launches the opener detached from the TUI: no stdio, own session,
@@ -158,23 +160,145 @@ func (e *Executor) Lifecycle(ctx context.Context, verb string, t Target) error {
 	return nil
 }
 
-// StreamLogs follows the last 200 log lines of a container and everything
-// after. Timestamps are reformatted to local time. The channel is closed when
-// the stream ends or ctx is cancelled.
-func (e *Executor) StreamLogs(ctx context.Context, id string) (<-chan string, error) {
-	return e.stream(ctx, e.Podman, "logs", "-f", "--tail", "200", "--timestamps", id)
+// dropLine, returned by a stream's format func, skips the line.
+const dropLine = "\x00drop"
+
+// LogOptions selects which part of the log a stream starts with.
+type LogOptions struct {
+	// Tail limits the backlog to the last Tail lines; 0 means no limit.
+	Tail int
+	// Since is a podman --since value such as "10m" or "1h"; "" means from
+	// the start (or the Tail).
+	Since string
+}
+
+// LogArgs returns the podman arguments that follow the logs of id (a pod
+// when pod is true) as opt selects.
+func LogArgs(id string, pod bool, opt LogOptions) []string {
+	args := []string{"logs", "-f", "--timestamps"}
+	if pod {
+		args = append([]string{"pod"}, args...)
+	}
+	if opt.Tail > 0 {
+		args = append(args, "--tail", strconv.Itoa(opt.Tail))
+	}
+	if opt.Since != "" {
+		args = append(args, "--since", opt.Since)
+	}
+	return append(args, id)
+}
+
+// StreamLogs follows a container's log from the part opt selects. Timestamps
+// are reformatted to local time. The channel is closed when the stream ends
+// or ctx is cancelled.
+func (e *Executor) StreamLogs(ctx context.Context, id string, opt LogOptions) (<-chan string, error) {
+	return e.stream(ctx, e.logFormatter(), e.Podman, LogArgs(id, false, opt)...)
 }
 
 // StreamPodLogs is StreamLogs for all containers of a pod.
-func (e *Executor) StreamPodLogs(ctx context.Context, id string) (<-chan string, error) {
-	return e.stream(ctx, e.Podman, "pod", "logs", "-f", "--tail", "200", "--timestamps", id)
+func (e *Executor) StreamPodLogs(ctx context.Context, id string, opt LogOptions) (<-chan string, error) {
+	return e.stream(ctx, e.logFormatter(), e.Podman, LogArgs(id, true, opt)...)
 }
 
-func (e *Executor) stream(ctx context.Context, name string, args ...string) (<-chan string, error) {
-	loc := e.Loc
-	if loc == nil {
-		loc = time.Local
+// EventOptions selects the events a stream shows.
+type EventOptions struct {
+	// Since is a podman --since value such as "30m"; "" means only new events.
+	Since string
+	// Target limits the events to one container or pod; nil means all.
+	Target *Target
+	// Names, when set, replaces the Target filter: only events whose name
+	// (or ID) is one of these are kept. podman's pod filter matches only
+	// pod events, and a pod filter ANDs with a container filter, so a pod's
+	// own and its containers' events are selected this way.
+	Names []string
+}
+
+// EventArgs returns the podman arguments that follow the events opt selects.
+func EventArgs(opt EventOptions) []string {
+	args := []string{"events", "--format", "json"}
+	if opt.Since != "" {
+		args = append(args, "--since", opt.Since)
 	}
+	if t := opt.Target; t != nil && len(opt.Names) == 0 {
+		// By name when known: a Quadlet restart re-creates the container (or
+		// pod) with a new ID, and the name keeps matching the new one.
+		id := t.Name
+		if id == "" {
+			id = t.ID
+		}
+		if t.Kind == KindPod {
+			args = append(args, "--filter", "pod="+id)
+		} else {
+			args = append(args, "--filter", "container="+id)
+		}
+	}
+	return args
+}
+
+// StreamEvents follows podman events, one formatted line per event (see
+// FormatEvent).
+func (e *Executor) StreamEvents(ctx context.Context, opt EventOptions) (<-chan string, error) {
+	loc := e.loc()
+	keep := map[string]bool{}
+	for _, n := range opt.Names {
+		keep[n] = true
+	}
+	return e.stream(ctx, func(l string) string {
+		if len(keep) > 0 {
+			if name, id, ok := EventSubject(l); ok && !keep[name] && !keep[id] {
+				return dropLine
+			}
+		}
+		return FormatEvent(l, loc)
+	}, e.Podman, EventArgs(opt)...)
+}
+
+// Healthcheck runs the container's health check now. It returns the
+// command's output and an error when the check failed or can't run.
+func (e *Executor) Healthcheck(ctx context.Context, id string) (string, error) {
+	out, err := e.Run(ctx, e.Podman, "healthcheck", "run", id)
+	return strings.TrimSpace(string(out)), err
+}
+
+// InspectJSON returns `podman inspect` (or `podman pod inspect`) of t,
+// indented as podman prints it.
+func (e *Executor) InspectJSON(ctx context.Context, t Target) ([]byte, error) {
+	id := t.ID
+	if id == "" {
+		id = t.Name
+	}
+	args := []string{"inspect", "--type", "container", id}
+	if t.Kind == KindPod {
+		args = []string{"pod", "inspect", id}
+	}
+	// stdout only: podman's stderr warnings would make the JSON invalid.
+	var stderr strings.Builder
+	cmd := e.Command(ctx, e.Podman, args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			return nil, fmt.Errorf("%s %s: %w", e.Podman, strings.Join(args, " "), err)
+		}
+		return nil, fmt.Errorf("%s %s: %w: %s", e.Podman, strings.Join(args, " "), err, msg)
+	}
+	return out, nil
+}
+
+func (e *Executor) loc() *time.Location {
+	if e.Loc == nil {
+		return time.Local
+	}
+	return e.Loc
+}
+
+func (e *Executor) logFormatter() func(string) string {
+	loc := e.loc()
+	return func(l string) string { return FormatLogLine(l, loc) }
+}
+
+func (e *Executor) stream(ctx context.Context, format func(string) string, name string, args ...string) (<-chan string, error) {
 	pr, pw := io.Pipe()
 	cmd := e.Command(ctx, name, args...)
 	cmd.Stdin = nil
@@ -184,7 +308,7 @@ func (e *Executor) stream(ctx context.Context, name string, args ...string) (<-c
 	if err := cmd.Start(); err != nil {
 		_ = pw.Close()
 		_ = pr.Close()
-		return nil, fmt.Errorf("%s logs: %w", name, err)
+		return nil, fmt.Errorf("%s %s: %w", name, args[0], err)
 	}
 	go func() {
 		err := cmd.Wait()
@@ -202,15 +326,19 @@ func (e *Executor) stream(ctx context.Context, name string, args ...string) (<-c
 		sc := bufio.NewScanner(pr)
 		sc.Buffer(make([]byte, 64*1024), 1024*1024)
 		for sc.Scan() {
+			line := format(sc.Text())
+			if line == dropLine {
+				continue
+			}
 			select {
-			case ch <- FormatLogLine(sc.Text(), loc):
+			case ch <- line:
 			case <-ctx.Done():
 				return
 			}
 		}
 		if err := sc.Err(); err != nil && ctx.Err() == nil {
 			select {
-			case ch <- "-- log stream ended: " + err.Error() + " --":
+			case ch <- "-- stream ended: " + err.Error() + " --":
 			case <-ctx.Done():
 			}
 		}

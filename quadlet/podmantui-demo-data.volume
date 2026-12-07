@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+#
+# Demo named volume for the nginx web root. Podman copies the image's
+# /usr/share/nginx/html into it on first use. Kept by scripts/uninstall.sh
+# unless --purge is given.
+
+[Unit]
+Description=podmanTUI demo data volume
+
+[Volume]
+VolumeName=podmantui-demo-data
+Label=io.podmantui.project=podmantui

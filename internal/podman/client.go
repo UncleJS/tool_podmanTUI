@@ -328,6 +328,7 @@ func toContainer(e psEntry) Container {
 		Image:   e.Image,
 		State:   e.State,
 		Status:  e.Status,
+		Health:  HealthFromStatus(e.Status),
 		PodID:   e.Pod,
 		PodName: e.PodName,
 		IsInfra: e.IsInfra,

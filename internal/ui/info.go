@@ -64,16 +64,21 @@ func (m *Model) findAnyRow(key string) (Row, bool) {
 	return Row{}, false
 }
 
-// openInfo shows the info view of the selected row.
-func (m *Model) openInfo() {
+// openInfo shows the info view of the selected row and starts reading its
+// podman inspect details.
+func (m *Model) openInfo() tea.Cmd {
 	r, ok := m.selected()
 	if !ok {
-		return
+		return nil
 	}
 	m.mode = modeInfo
 	m.infoKey, m.infoRow = r.Key(), r
 	m.infoSelKey, m.infoCur, m.infoOffset = "", -1, 0
+	if m.inspKey != m.infoKey {
+		m.insp, m.inspErr = nil, ""
+	}
 	m.rebuildInfo()
+	return m.fetchInspect()
 }
 
 // rebuildInfo re-renders the info content from the current snapshot and
@@ -232,6 +237,14 @@ func (m *Model) keyInfo(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, k.Back):
 		m.mode = modeList
+	case key.Matches(msg, k.Inspect):
+		return m, m.openJSON(m.infoRow, modeInfo)
+	case key.Matches(msg, k.Logs):
+		return m, m.openLogsFor(m.infoRow, modeInfo)
+	case key.Matches(msg, k.Events):
+		return m, m.openEventsFor(m.infoRow, false, modeInfo)
+	case key.Matches(msg, k.Health):
+		return m, m.runHealthcheck(m.infoRow)
 	case key.Matches(msg, k.Up):
 		m.infoMove(-1)
 	case key.Matches(msg, k.Down):
@@ -371,6 +384,7 @@ func (m *Model) infoContent(r Row) []infoLine {
 	}
 
 	out = append(out, m.infoUsage(r, ruleW)...)
+	out = append(out, m.infoInspect(r, ruleW)...)
 	out = append(out, m.infoRoutes(r, ruleW)...)
 
 	if r.Kind == RowPod {

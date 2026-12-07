@@ -2,7 +2,7 @@
 # Copyright (C) 2026 UncleJS
 #
 # Demo HTTP frontend (nginx on port 80, published by the pod on DEMO_WEB_PORT,
-# 10220).
+# 10220), serving from the podmantui-demo-data volume.
 
 [Unit]
 Description=podmanTUI demo web (nginx)
@@ -12,6 +12,14 @@ ContainerName=podmantui-demo-web
 Image=docker.io/library/nginx:1.30-alpine
 Pod=podmantui-demo.pod
 Label=io.podmantui.project=podmantui
+# Web root on a named volume, a small tmpfs, and a health check, so the
+# TUI's info view has mounts and health to show.
+Volume=podmantui-demo-data.volume:/usr/share/nginx/html
+Tmpfs=/tmp:size=16m
+HealthCmd=wget -q -O /dev/null http://127.0.0.1/
+HealthInterval=30s
+HealthRetries=3
+HealthStartPeriod=5s
 
 [Service]
 Restart=on-failure

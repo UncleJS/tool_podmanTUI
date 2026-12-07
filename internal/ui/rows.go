@@ -29,11 +29,14 @@ const (
 
 // Row is one selectable line of the tree list.
 type Row struct {
-	Kind    RowKind
-	ID      string
-	Name    string
-	State   string // pod status or container state
-	Status  string // container human status ("Up 8 hours")
+	Kind   RowKind
+	ID     string
+	Name   string
+	State  string // pod status or container state
+	Status string // container human status ("Up 8 hours")
+	// Health is healthy, unhealthy, starting or "" (no health check); on a
+	// pod row it is the worst of its members.
+	Health  string
 	Image   string
 	Unit    string
 	PodID   string
@@ -164,13 +167,14 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 			Kind: RowPod, ID: p.ID, Name: p.Name, State: p.Status, Unit: p.Unit,
 			Description: p.Description, Created: p.Created, Started: p.Started, Labels: p.Labels, Ports: p.Ports, LinkPorts: p.Ports,
 			Owners: p.Owners, Members: total, Collapsed: hide, Stats: p.Stats, Disk: p.Disk,
+			Health: PodHealth(p.Containers),
 		})
 		if hide {
 			continue
 		}
 		for i, c := range members {
 			rows = append(rows, Row{
-				Kind: RowMember, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status,
+				Kind: RowMember, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status, Health: c.Health,
 				Image: c.Image, Unit: c.Unit, PodID: p.ID, PodName: p.Name,
 				Description: ContainerDescription(c), Created: c.Created, Started: c.Started, Labels: c.Labels, LinkPorts: p.Ports, Owners: p.Owners,
 				Last: i == len(members)-1, Stats: c.Stats, Disk: c.Disk,
@@ -188,13 +192,38 @@ func BuildRows(s podman.Snapshot, f Filter, collapsed func(podID string) bool) [
 			continue
 		}
 		rows = append(rows, Row{
-			Kind: RowContainer, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status,
+			Kind: RowContainer, ID: c.ID, Name: c.Name, State: c.State, Status: c.Status, Health: c.Health,
 			Image: c.Image, Unit: c.Unit, Created: c.Created, Started: c.Started, Labels: c.Labels,
 			Description: ContainerDescription(c), Ports: c.Ports, LinkPorts: c.Ports,
 			Stats: c.Stats, Disk: c.Disk,
 		})
 	}
 	return rows
+}
+
+// healthRank orders health states from best to worst.
+func healthRank(h string) int {
+	switch h {
+	case "healthy":
+		return 1
+	case "starting":
+		return 2
+	case "unhealthy":
+		return 3
+	}
+	return 0
+}
+
+// PodHealth is the worst health of the pod's member containers ("" when
+// none has a health check).
+func PodHealth(ctrs []podman.Container) string {
+	worst := ""
+	for _, c := range ctrs {
+		if !c.IsInfra && healthRank(c.Health) > healthRank(worst) {
+			worst = c.Health
+		}
+	}
+	return worst
 }
 
 // OCI image labels used for descriptions.

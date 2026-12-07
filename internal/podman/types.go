@@ -24,11 +24,14 @@ type Port struct {
 
 // Container is a container as shown in the TUI.
 type Container struct {
-	ID      string
-	Name    string
-	Image   string
-	State   string // running, exited, created, paused, ...
-	Status  string // human status, e.g. "Up 8 hours"
+	ID     string
+	Name   string
+	Image  string
+	State  string // running, exited, created, paused, ...
+	Status string // human status, e.g. "Up 8 hours"
+	// Health is the health check state from Status: healthy, unhealthy,
+	// starting, or "" when the container has no health check.
+	Health  string
 	PodID   string
 	PodName string
 	IsInfra bool

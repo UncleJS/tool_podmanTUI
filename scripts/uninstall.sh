@@ -46,7 +46,7 @@ require_podman
 KEPT=()
 SKIPPED_IMAGES=()
 
-ALL_SERVICES=("${DEMO_SERVICE}" "${DEMO_CONTAINER_SERVICES[@]}")
+ALL_SERVICES=("${DEMO_SERVICE}" "${DEMO_CONTAINER_SERVICES[@]}" "${DEMO_VOLUME_SERVICE}")
 
 # Lists names (one per line) of podman objects that belong to this instance:
 # matched by the instance label (exact value) or by the instance's exact
@@ -54,9 +54,11 @@ ALL_SERVICES=("${DEMO_SERVICE}" "${DEMO_CONTAINER_SERVICES[@]}")
 # uninstalling one never removes another.
 OWN_NAMES=("${DEMO_POD}" "${DEMO_POD}-infra" "${DEMO_CONTAINERS[@]}" "${EXTRACT_CONTAINER}")
 NAME_RE="^($(IFS='|'; echo "${OWN_NAMES[*]}"))\$"
-# The repo defines no volumes, networks or secrets; these catch any that
-# carry the instance name (Quadlet prefixes its own with "systemd-").
+# The repo defines no networks or secrets; these catch any that carry the
+# instance name (Quadlet prefixes its own with "systemd-").
 ANY_NAME_RE="^(systemd-)?${INSTANCE}\$"
+# Volumes: the demo data volume, plus any that carry the instance name.
+VOLUME_NAME_RE="^((systemd-)?${INSTANCE}|${DEMO_VOLUME})\$"
 project_containers() {
   {
     podman ps -a --filter "label=${LABEL}" --format '{{.Names}}'
@@ -79,7 +81,7 @@ project_images() {
 project_volumes() {
   {
     podman volume ls --filter "label=${LABEL}" --format '{{.Name}}'
-    podman volume ls --format '{{.Name}}' | grep -E "${ANY_NAME_RE}" || true
+    podman volume ls --format '{{.Name}}' | grep -E "${VOLUME_NAME_RE}" || true
   } | sort -u | sed '/^$/d'
 }
 project_networks() {

@@ -181,8 +181,11 @@ func (f fakeProber) Probe(_ context.Context, addrs []string) map[string]probe.Re
 }
 
 type fakeActions struct {
-	opened []string
-	verbs  []string
+	opened  []string
+	verbs   []string
+	logOpts []actions.LogOptions
+	evOpts  []actions.EventOptions
+	health  []string
 }
 
 func (f *fakeActions) OpenURL(u string) error { f.opened = append(f.opened, u); return nil }
@@ -190,14 +193,31 @@ func (f *fakeActions) Lifecycle(_ context.Context, verb string, t actions.Target
 	f.verbs = append(f.verbs, verb+" "+t.ID+" "+t.Unit)
 	return nil
 }
-func (f *fakeActions) StreamLogs(context.Context, string) (<-chan string, error) {
+func (f *fakeActions) StreamLogs(_ context.Context, _ string, opt actions.LogOptions) (<-chan string, error) {
+	f.logOpts = append(f.logOpts, opt)
 	ch := make(chan string, 2)
 	ch <- "2026-11-08 14:05:09 hello from logs"
 	close(ch)
 	return ch, nil
 }
-func (f *fakeActions) StreamPodLogs(ctx context.Context, id string) (<-chan string, error) {
-	return f.StreamLogs(ctx, id)
+func (f *fakeActions) StreamPodLogs(ctx context.Context, id string, opt actions.LogOptions) (<-chan string, error) {
+	return f.StreamLogs(ctx, id, opt)
+}
+func (f *fakeActions) StreamEvents(_ context.Context, opt actions.EventOptions) (<-chan string, error) {
+	f.evOpts = append(f.evOpts, opt)
+	ch := make(chan string, 4)
+	ch <- "2026-11-08 14:05:09  container  start          web"
+	ch <- "2026-11-08 14:05:10  container  health_status  web  → healthy"
+	ch <- "2026-11-08 14:05:11  container  died           web  exit 137"
+	close(ch)
+	return ch, nil
+}
+func (f *fakeActions) Healthcheck(_ context.Context, id string) (string, error) {
+	f.health = append(f.health, id)
+	return "", nil
+}
+func (f *fakeActions) InspectJSON(context.Context, actions.Target) ([]byte, error) {
+	return []byte("[\n  {\n    \"Id\": \"abc\"\n  }\n]\n"), nil
 }
 
 func newTestModel(t *testing.T) (*Model, *fakeSource, *fakeActions, *bytes.Buffer) {

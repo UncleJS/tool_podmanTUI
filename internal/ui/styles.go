@@ -61,3 +61,30 @@ func stateStyle(state string) lipgloss.Style {
 		return lipgloss.NewStyle().Foreground(colDim)
 	}
 }
+
+// healthMark is the mark shown after the state of a container with a
+// health check.
+func healthMark(h string) string {
+	switch h {
+	case "healthy":
+		return "♥"
+	case "unhealthy":
+		return "✗"
+	case "starting":
+		return "…"
+	}
+	return ""
+}
+
+// healthStyle colours a health state.
+func healthStyle(h string) lipgloss.Style {
+	switch h {
+	case "healthy":
+		return styleOK
+	case "unhealthy":
+		return styleErr
+	case "starting":
+		return styleWarn
+	}
+	return styleDim
+}

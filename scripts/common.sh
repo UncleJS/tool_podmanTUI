@@ -50,13 +50,15 @@ QUADLET_SRC_UNITS=(
   podmantui-demo.pod
   podmantui-demo-web.container
   podmantui-demo-tcp.container
+  podmantui-demo-data.volume
 )
 # Base names in the source units, longest first (render order matters).
-QUADLET_NAMES=(podmantui-demo-web podmantui-demo-tcp podmantui-demo)
+QUADLET_NAMES=(podmantui-demo-data podmantui-demo-web podmantui-demo-tcp podmantui-demo)
 QUADLET_UNITS=(
   "podmantui-demo${SUFFIX}.pod"
   "podmantui-demo-web${SUFFIX}.container"
   "podmantui-demo-tcp${SUFFIX}.container"
+  "podmantui-demo-data${SUFFIX}.volume"
 )
 
 # Demo pod
@@ -64,6 +66,10 @@ DEMO_POD="podmantui-demo${SUFFIX}"
 DEMO_SERVICE="podmantui-demo${SUFFIX}-pod.service"
 DEMO_CONTAINER_SERVICES=("podmantui-demo-web${SUFFIX}.service" "podmantui-demo-tcp${SUFFIX}.service")
 DEMO_CONTAINERS=("podmantui-demo-web${SUFFIX}" "podmantui-demo-tcp${SUFFIX}")
+# Named volume (quadlet/podmantui-demo-data.volume, VolumeName=) and the
+# service Quadlet generates for it.
+DEMO_VOLUME="podmantui-demo-data${SUFFIX}"
+DEMO_VOLUME_SERVICE="podmantui-demo-data${SUFFIX}-volume.service"
 
 # Host ports. Registered range (00_repoMan): 10220-10229.
 # Published on all interfaces by quadlet/podmantui-demo.pod (PublishPort=).
@@ -104,8 +110,8 @@ render_unit() {
   local -a args=()
   for name in "${QUADLET_NAMES[@]}"; do
     # Only whole names: followed by ".", whitespace, end of line, or the
-    # generated "-pod.service" of the pod unit.
-    args+=(-e "s/${name}(-pod\\.service|[.[:space:]]|\$)/${name}${SUFFIX}\\1/g")
+    # generated "-pod.service" / "-volume.service" of the pod and volume.
+    args+=(-e "s/${name}(-pod\\.service|-volume\\.service|[.[:space:]]|\$)/${name}${SUFFIX}\\1/g")
   done
   args+=(
     -e "s/^Label=${LABEL_KEY}=${PROJECT}\$/Label=${LABEL}/"
