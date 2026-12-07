@@ -7,6 +7,8 @@
 
 A terminal UI that lists your rootless Podman pods and containers and turns their published ports into clickable, probed URLs, with open-in-browser, start/stop/restart and logs.
 
+> **Executable:** `~/.local/bin/podmantui`. Run it with `podmantui` (with `~/.local/bin` on your `PATH`). `scripts/install.sh` or `scripts/build.sh` builds it in a container and puts it there; a `JOB=<slug>` copy is `~/.local/bin/podmantui-<slug>`.
+
 ## Table of Contents
 
 - [Features](#features)
