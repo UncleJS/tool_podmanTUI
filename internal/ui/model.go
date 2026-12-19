@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/help"
-	"github.com/charmbracelet/bubbles/key"
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/help"
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/UncleJS/podmanTUI/internal/actions"
 	"github.com/UncleJS/podmanTUI/internal/podman"
@@ -64,8 +64,8 @@ type Config struct {
 	Now       func() time.Time
 	// Collapsed starts with all pods collapsed.
 	Collapsed bool
-	// Mouse tells the model that the program was started with mouse
-	// capture (tea.WithMouseCellMotion); the m key toggles it.
+	// Mouse starts with mouse capture on (cell motion); the m key
+	// toggles it.
 	Mouse bool
 }
 
@@ -202,8 +202,10 @@ func New(cfg Config) *Model {
 	ti.Prompt = "/ "
 	ti.Placeholder = "name, image or pod"
 	ti.CharLimit = 128
+	ti.SetStyles(textinput.DefaultStyles(true))
 	h := help.New()
 	h.ShortSeparator = " · "
+	h.Styles = help.DefaultStyles(true)
 	return &Model{
 		cfg:      cfg,
 		keys:     defaultKeys(),
@@ -323,9 +325,24 @@ func waitLogs(gen int, ch <-chan string) tea.Cmd {
 	}
 }
 
-// Init starts the first fetch and the refresh ticker.
+// Init starts the first fetch and the refresh ticker, and asks the
+// terminal for its background colour (the styles start dark).
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.fetch(), m.tick())
+	return tea.Batch(m.fetch(), m.tick(), tea.RequestBackgroundColor)
+}
+
+// setDark switches the palette and the bubbles' styles to a dark or light
+// terminal background.
+func (m *Model) setDark(dark bool) {
+	setTheme(dark)
+	m.help.Styles = help.DefaultStyles(dark)
+	m.input.SetStyles(textinput.DefaultStyles(dark))
+	switch {
+	case m.mode == modeInfo:
+		m.rebuildInfo() // the info lines are rendered with the styles
+	case m.mode == modeLogs && m.pager == pagerEvents:
+		m.renderPager() // so are the event lines
+	}
 }
 
 // --- helpers ---
@@ -447,7 +464,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.help.Width = msg.Width
+		m.help.SetWidth(msg.Width)
 		m.resizeLogs()
 		if m.mode == modeInfo {
 			m.rebuildInfo()
@@ -557,21 +574,28 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, waitLogs(msg.gen, msg.ch)
 
-	case tea.KeyMsg:
+	case tea.BackgroundColorMsg:
+		m.setDark(msg.IsDark())
+		return m, nil
+
+	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
 	}
 	if m.mode == modeFilter {
+		// Pastes (tea.PasteMsg) and the text input's own async messages
+		// land here; keep the filter in step with the input either way.
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg)
+		m.syncFilter()
 		return m, cmd
 	}
 	return m, nil
 }
 
-func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "ctrl+c" {
 		m.stopLogs()
 		return m, tea.Quit
@@ -591,7 +615,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m.keyList(msg)
 }
 
-func (m *Model) keyList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) keyList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := m.keys
 	switch {
 	case key.Matches(msg, k.Quit):
@@ -626,10 +650,10 @@ func (m *Model) keyList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mouseOn = !m.mouseOn
 		if m.mouseOn {
 			m.setStatus("mouse on (m releases it for text selection and ctrl+click)", false)
-			return m, tea.EnableMouseCellMotion
+			return m, nil // View turns the capture on
 		}
 		m.setStatus("mouse off: the terminal handles selection and links (m captures it again)", false)
-		return m, tea.DisableMouse
+		return m, nil // View turns the capture off
 	case key.Matches(msg, k.Open):
 		return m, m.openOrCopy(false)
 	case key.Matches(msg, k.Copy):
@@ -687,7 +711,7 @@ func (m *Model) keyList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) keyFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) keyFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		m.input.Blur()
@@ -709,11 +733,16 @@ func (m *Model) keyFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
+	m.syncFilter()
+	return m, cmd
+}
+
+// syncFilter applies the text input's value as the filter query.
+func (m *Model) syncFilter() {
 	if q := m.input.Value(); q != m.filter.Query {
 		m.filter.Query = q
 		m.rebuild()
 	}
-	return m, cmd
 }
 
 func (m *Model) askConfirm(verb string) {
@@ -725,7 +754,7 @@ func (m *Model) askConfirm(verb string) {
 	m.mode = modeConfirm
 }
 
-func (m *Model) keyConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) keyConfirm(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "y", "Y":
 		m.mode = modeList
@@ -816,7 +845,7 @@ func (m *Model) copyText(text, done string) tea.Cmd {
 	}
 }
 
-func (m *Model) keyPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) keyPicker(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	s := msg.String()
 	switch s {
 	case "esc", "q":
@@ -851,7 +880,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.mode == modeLogs {
-		if !tea.MouseEvent(msg).IsWheel() {
+		if _, ok := msg.(tea.MouseWheelMsg); !ok {
 			return m, nil
 		}
 		var cmd tea.Cmd
@@ -865,18 +894,16 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.mode != modeList && m.mode != modePicker {
 		return m, nil
 	}
+	mouse := msg.Mouse()
 	detailTop := bodyTop + m.bodyHeight()
-	inBody := msg.Y >= bodyTop && msg.Y < detailTop
-	link, onLink := m.detailLinks[msg.Y-detailTop]
+	inBody := mouse.Y >= bodyTop && mouse.Y < detailTop
+	link, onLink := m.detailLinks[mouse.Y-detailTop]
 
-	if tea.MouseEvent(msg).IsWheel() {
-		if msg.Action != tea.MouseActionPress {
-			return m, nil
-		}
+	if _, ok := msg.(tea.MouseWheelMsg); ok {
 		delta := 1
-		if msg.Button == tea.MouseButtonWheelUp {
+		if mouse.Button == tea.MouseWheelUp {
 			delta = -1
-		} else if msg.Button != tea.MouseButtonWheelDown {
+		} else if mouse.Button != tea.MouseWheelDown {
 			return m, nil
 		}
 		if m.mode == modePicker {
@@ -886,7 +913,8 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
+	// Only a left press acts; releases, motion and other buttons are ignored.
+	if _, ok := msg.(tea.MouseClickMsg); !ok || mouse.Button != tea.MouseLeft {
 		return m, nil
 	}
 
@@ -900,10 +928,10 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if onLink {
 		return m, m.useLink(link, false)
 	}
-	if !inBody || msg.Y-bodyTop >= len(m.bodyKeys) {
+	if !inBody || mouse.Y-bodyTop >= len(m.bodyKeys) {
 		return m, nil
 	}
-	k := m.bodyKeys[msg.Y-bodyTop]
+	k := m.bodyKeys[mouse.Y-bodyTop]
 	if k == "" {
 		return m, nil // group header or empty line
 	}
@@ -920,7 +948,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	m.cursor = i
 	m.syncSel()
 	r := m.rows[i]
-	if r.Kind == RowPod && r.Members > 0 && (double || msg.X < cursorW+2) {
+	if r.Kind == RowPod && r.Members > 0 && (double || mouse.X < cursorW+2) {
 		m.lastClickAt = time.Time{} // the marker click must not pair with the next one
 		m.setCollapsed(r, !m.isCollapsed(r.ID))
 		return m, nil

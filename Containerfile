@@ -4,7 +4,7 @@
 # Builds the static podmantui binary. The binary is copied out of the image
 # by scripts/build.sh and runs on the host as the user (it drives rootless podman).
 
-ARG GO_IMAGE=docker.io/library/golang:1.25-alpine
+ARG GO_IMAGE=docker.io/library/golang:1.27-alpine
 
 FROM ${GO_IMAGE} AS deps
 LABEL io.podmantui.project=podmantui

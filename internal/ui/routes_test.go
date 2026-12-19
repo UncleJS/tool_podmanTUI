@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/UncleJS/podmanTUI/internal/podman"
@@ -334,7 +334,7 @@ func newRoutesModel(t *testing.T) (*Model, *fakeSource, *fakeActions, *bytes.Buf
 
 func TestDetailTraefikSummary(t *testing.T) {
 	m, _, _, _ := newRoutesModel(t)
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	for _, want := range []string{
 		"→ 39043/tcp  " + ctrTraef + "  traefik websecure · https · 6 routes (i)",
 		"traefik web → https :39043",
@@ -346,7 +346,7 @@ func TestDetailTraefikSummary(t *testing.T) {
 		}
 	}
 	press(m, "down") // member authentik: OCI description
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "unit "+ctrAuth+".service · authentik: Identity provider") {
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "unit "+ctrAuth+".service · authentik: Identity provider") {
 		t.Errorf("member headline missing description\n%s", v)
 	}
 }
@@ -364,7 +364,7 @@ func TestInfoViewRoutes(t *testing.T) {
 	if m.mode != modeInfo {
 		t.Fatal("i should open the info view")
 	}
-	raw := m.View()
+	raw := m.View().Content
 	v := ansi.Strip(raw)
 	for _, want := range []string{
 		"info · pod prod_pegxit", "Pegxit production", "unit prod_pegxit-pod.service",
@@ -443,7 +443,7 @@ func TestInfoViewRoutes(t *testing.T) {
 	if !strings.Contains(out.String(), "\x1b]52;c;"+enc) {
 		t.Fatalf("no OSC 52 copy of the route: %q", out.String())
 	}
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "copied https://127.0.0.1:39043/dashboard") {
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "copied https://127.0.0.1:39043/dashboard") {
 		t.Error("copy status not shown")
 	}
 
@@ -458,7 +458,7 @@ func TestInfoViewRoutes(t *testing.T) {
 	if infoURL(m) != "https://127.0.0.1:39043/dashboard" {
 		t.Fatalf("selection after refresh %q", infoURL(m))
 	}
-	if !strings.Contains(ansi.Strip(m.View()), "/aaa") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "/aaa") {
 		t.Fatal("refresh did not rebuild the info view")
 	}
 	press(m, "up")
@@ -477,7 +477,7 @@ func TestInfoViewRoutes(t *testing.T) {
 	// Narrow terminal: nothing wraps, the selection stays visible.
 	press(m, "G")
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
-	lines = strings.Split(m.View(), "\n")
+	lines = strings.Split(m.View().Content, "\n")
 	if len(lines) != 12 {
 		t.Errorf("narrow info height %d", len(lines))
 	}
@@ -486,7 +486,7 @@ func TestInfoViewRoutes(t *testing.T) {
 			t.Errorf("narrow line %d too wide: %d %q", i, w, ansi.Strip(l))
 		}
 	}
-	if !strings.Contains(ansi.Strip(m.View()), "▶ ") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "▶ ") {
 		t.Error("selected line scrolled out of view")
 	}
 	m.Update(tea.WindowSizeMsg{Width: 180, Height: 50})
@@ -534,7 +534,7 @@ func TestInfoViewMouse(t *testing.T) {
 	if len(act.opened) != 1 || m.mode != modeInfo {
 		t.Fatalf("header click: mode %d opened %v", m.mode, act.opened)
 	}
-	wheel(m, tea.MouseButtonWheelDown)
+	wheel(m, tea.MouseWheelDown)
 	if infoURL(m) != "https://127.0.0.1:39043/swagger" {
 		t.Fatalf("wheel moved to %q", infoURL(m))
 	}
@@ -543,7 +543,7 @@ func TestInfoViewMouse(t *testing.T) {
 func TestInfoViewMember(t *testing.T) {
 	m, _, _, _ := newRoutesModel(t)
 	press(m, "down", "down", "down", "i") // authentik, bacularis, forgejo
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	if !strings.Contains(v, "info · container "+ctrForge) || !strings.Contains(v, "routes to "+ctrForge) {
 		t.Fatalf("member info:\n%s", v)
 	}
@@ -555,7 +555,7 @@ func TestInfoViewMember(t *testing.T) {
 	}
 	// The Traefik member shows all its routes.
 	press(m, "esc", "down", "down", "i")
-	v = ansi.Strip(m.View())
+	v = ansi.Strip(m.View().Content)
 	if !strings.Contains(v, "info · container "+ctrTraef) || !strings.Contains(v, "/swagger") || !strings.Contains(v, "traefik dashboard") {
 		t.Errorf("traefik member info:\n%s", v)
 	}
@@ -568,7 +568,7 @@ func TestInfoViewPlainContainer(t *testing.T) {
 	src.mu.Unlock()
 	run(m, m.fetch())
 	press(m, "G", "i")
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	for _, want := range []string{"info · container redis", "Redis: In-memory store", "image docker.io/library/redis:7", "ports", "http://127.0.0.1:6379/", "5353/udp"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("container info missing %q\n%s", want, v)

@@ -84,10 +84,16 @@ if (( DEMO_TCP_PORT > 65535 )); then
 fi
 
 # Base / third-party images pulled for this repo
-GO_IMAGE="docker.io/library/golang:1.25-alpine"
+GO_IMAGE="docker.io/library/golang:1.27-alpine"
 NGINX_IMAGE="docker.io/library/nginx:1.30-alpine"
-ALPINE_IMAGE="docker.io/library/alpine:3.24"
-BASE_IMAGES=("${GO_IMAGE}" "${NGINX_IMAGE}" "${ALPINE_IMAGE}")
+ALPINE_IMAGE="docker.io/library/alpine:3.25"
+# Tags used by earlier versions of the repo, so uninstall.sh also removes
+# what older installs pulled.
+LEGACY_BASE_IMAGES=(
+  "docker.io/library/golang:1.25-alpine"
+  "docker.io/library/alpine:3.24"
+)
+BASE_IMAGES=("${GO_IMAGE}" "${NGINX_IMAGE}" "${ALPINE_IMAGE}" "${LEGACY_BASE_IMAGES[@]}")
 
 log()  { printf '==> %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*" >&2; }
