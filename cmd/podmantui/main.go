@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/UncleJS/podmanTUI/internal/actions"
 	"github.com/UncleJS/podmanTUI/internal/podman"
@@ -96,11 +96,9 @@ func main() {
 		Collapsed: *collapsed,
 		Mouse:     !*noMouse,
 	})
-	opts := []tea.ProgramOption{tea.WithAltScreen()}
-	if !*noMouse {
-		opts = append(opts, tea.WithMouseCellMotion())
-	}
-	if _, err := tea.NewProgram(model, opts...).Run(); err != nil {
+	// The model's View sets the alternate screen and the mouse capture
+	// (Mouse above is the initial state).
+	if _, err := tea.NewProgram(model).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "podmantui:", err)
 		os.Exit(1)
 	}

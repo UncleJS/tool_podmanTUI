@@ -3,7 +3,7 @@
 
 package ui
 
-import "github.com/charmbracelet/bubbles/key"
+import "charm.land/bubbles/v2/key"
 
 // keyMap holds the main-list bindings; it implements help.KeyMap.
 type keyMap struct {
@@ -46,7 +46,7 @@ func defaultKeys() keyMap {
 		Clear:    key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "clear filter")),
 		Refresh:  key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
 		Sort:     key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "sort name/cpu/mem/disk")),
-		Toggle:   key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "fold pod")),
+		Toggle:   key.NewBinding(key.WithKeys("space"), key.WithHelp("space", "fold pod")),
 		Collapse: key.NewBinding(key.WithKeys("left"), key.WithHelp("←", "collapse pod")),
 		Expand:   key.NewBinding(key.WithKeys("right"), key.WithHelp("→", "expand pod")),
 

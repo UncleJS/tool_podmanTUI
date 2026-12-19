@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/key"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/UncleJS/podmanTUI/internal/podman"
@@ -238,7 +238,7 @@ func (m *Model) infoUse(copyIt bool) tea.Cmd {
 	return m.useLink(LinkInfo{Link: urls.Link{URL: l.url}}, copyIt)
 }
 
-func (m *Model) keyInfo(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) keyInfo(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := m.ikey
 	h := m.infoBodyHeight()
 	switch {
@@ -284,21 +284,24 @@ func (m *Model) keyInfo(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // selection (or scrolls), a click selects a URL line, and a click on the
 // selected line or a double-click opens it.
 func (m *Model) mouseInfo(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if msg.Action != tea.MouseActionPress {
+	mouse := msg.Mouse()
+	switch msg.(type) {
+	case tea.MouseWheelMsg:
+		switch mouse.Button {
+		case tea.MouseWheelUp:
+			m.infoMove(-1)
+		case tea.MouseWheelDown:
+			m.infoMove(1)
+		}
+		return m, nil
+	case tea.MouseClickMsg:
+		if mouse.Button != tea.MouseLeft {
+			return m, nil
+		}
+	default: // releases and motion
 		return m, nil
 	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
-		m.infoMove(-1)
-		return m, nil
-	case tea.MouseButtonWheelDown:
-		m.infoMove(1)
-		return m, nil
-	case tea.MouseButtonLeft:
-	default:
-		return m, nil
-	}
-	y := msg.Y - 1 // below the header bar
+	y := mouse.Y - 1 // below the header bar
 	if y < 0 || y >= len(m.infoHits) {
 		return m, nil
 	}
@@ -355,7 +358,7 @@ func (m *Model) viewInfo() string {
 		m.infoHits = append(m.infoHits, i)
 	}
 	out = append(out, clip(m.viewStatus(w), w))
-	m.help.Width = w
+	m.help.SetWidth(w)
 	out = append(out, clip(m.help.ShortHelpView(m.ikey.ShortHelp()), w))
 	return strings.Join(out, "\n")
 }

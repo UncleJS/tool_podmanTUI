@@ -3,7 +3,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 [![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![Podman rootless](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io/)
-[![Bubble Tea](https://img.shields.io/badge/TUI-Bubble_Tea-FF5F87)](https://github.com/charmbracelet/bubbletea)
+[![Bubble Tea v2](https://img.shields.io/badge/TUI-Bubble_Tea_v2-FF5F87)](https://github.com/charmbracelet/bubbletea)
 
 A terminal UI that lists your rootless Podman pods and containers and turns their published ports into clickable, probed URLs, with open-in-browser, start/stop/restart and logs.
 

@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/UncleJS/podmanTUI/internal/actions"
 )
@@ -178,7 +178,7 @@ func (m *Model) resetPager() {
 	m.logEnded = false
 	m.logFollow = true
 	m.mode = modeLogs
-	m.logView = viewport.New(m.width, m.logHeight())
+	m.logView = viewport.New(viewport.WithWidth(m.width), viewport.WithHeight(m.logHeight()))
 	m.logView.SetHorizontalStep(8)
 	m.logView.SetContent("")
 }
@@ -211,8 +211,8 @@ func (m *Model) resizeLogs() {
 	if m.mode != modeLogs {
 		return
 	}
-	m.logView.Width = m.width
-	m.logView.Height = m.logHeight()
+	m.logView.SetWidth(m.width)
+	m.logView.SetHeight(m.logHeight())
 	if m.logFollow {
 		m.logView.GotoBottom()
 	}
@@ -311,7 +311,7 @@ func (m *Model) closePager() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) keyLogs(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) keyLogs(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := m.lkey
 	switch {
 	case key.Matches(msg, k.Back):
@@ -374,7 +374,7 @@ func (m *Model) viewLogs() string {
 	}
 	sep := styleDim.Render(" │ ")
 	head := styleHeaderBar.Width(w).MaxWidth(w).Render(clip(" "+styleTitle.Render(m.logTitle)+sep+state+sep+count, w))
-	m.help.Width = w
+	m.help.SetWidth(w)
 	foot := clip(m.help.ShortHelpView(m.lkey.helpFor(m.pager)), w)
 	return head + "\n" + m.logView.View() + "\n" + foot
 }

@@ -98,7 +98,7 @@ func TestInfoInspectPodAndPasta(t *testing.T) {
 	m, _, _ := inspectModel(t)
 	selectRow(t, m, "demo")
 	press(m, "i")
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	for _, want := range []string{"RESTARTS", "demo-tcp", "137 OOM", "infra container demo-infra"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("pod info lacks %q:\n%s", want, v)
@@ -137,7 +137,7 @@ func TestLogWindowKey(t *testing.T) {
 	if len(act.logOpts) != 3 || act.logOpts[0].Tail != 200 || act.logOpts[1].Since != "10m" || act.logOpts[2].Since != "1h" {
 		t.Fatalf("log options %+v", act.logOpts)
 	}
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "logs · container redis · since 1h") {
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "logs · container redis · since 1h") {
 		t.Fatalf("logs title:\n%s", v)
 	}
 }
@@ -149,12 +149,12 @@ func TestEventsView(t *testing.T) {
 	if len(act.evOpts) != 1 || act.evOpts[0].Since != "30m" || act.evOpts[0].Target == nil || act.evOpts[0].Target.ID != "redis111" {
 		t.Fatalf("event options %+v", act.evOpts)
 	}
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	if !strings.Contains(v, "died") || strings.Contains(v, "health_status") || !strings.Contains(v, "2 of 3 events") {
 		t.Fatalf("default filter:\n%s", v)
 	}
 	press(m, "f", "f") // lifecycle, then health checks
-	v = ansi.Strip(m.View())
+	v = ansi.Strip(m.View().Content)
 	if !strings.Contains(v, "health_status") || strings.Contains(v, " died ") || !strings.Contains(v, "1 of 3 events") {
 		t.Fatalf("health filter:\n%s", v)
 	}
@@ -175,7 +175,7 @@ func TestJSONPagerAndBackToInfo(t *testing.T) {
 	if m.mode != modeLogs || m.pager != pagerJSON {
 		t.Fatal("J should open the JSON pager")
 	}
-	if v := ansi.Strip(m.View()); !strings.Contains(v, `"Id": "abc"`) || !strings.Contains(v, "inspect · container redis") {
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, `"Id": "abc"`) || !strings.Contains(v, "inspect · container redis") {
 		t.Fatalf("json view:\n%s", v)
 	}
 	press(m, "y")
@@ -190,7 +190,7 @@ func TestJSONPagerAndBackToInfo(t *testing.T) {
 
 func TestHealthMarkInList(t *testing.T) {
 	m, _, _ := inspectModel(t)
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	if !strings.Contains(v, "✗") {
 		t.Fatalf("unhealthy mark missing:\n%s", v)
 	}
@@ -279,7 +279,7 @@ func TestExternalMarkInList(t *testing.T) {
 	src.snap.Pods[0].Containers[1].External = 2 // demo-web
 	run(m, m.fetch())
 	marked := map[string]bool{}
-	for _, l := range strings.Split(ansi.Strip(m.View()), "\n") {
+	for _, l := range strings.Split(ansi.Strip(m.View().Content), "\n") {
 		for _, n := range []string{"demo ", "demo-web", "demo-tcp", "redis"} {
 			if strings.Contains(l, n) && strings.Contains(l, extMark) {
 				marked[strings.TrimSpace(n)] = true
@@ -287,10 +287,10 @@ func TestExternalMarkInList(t *testing.T) {
 		}
 	}
 	if !marked["demo"] || !marked["demo-web"] || marked["demo-tcp"] || marked["redis"] {
-		t.Fatalf("bind marks %v:\n%s", marked, ansi.Strip(m.View()))
+		t.Fatalf("bind marks %v:\n%s", marked, ansi.Strip(m.View().Content))
 	}
 	selectRow(t, m, "demo-web")
-	if v := ansi.Strip(m.View()); !strings.Contains(v, extMark+" 2 mounts outside podman storage") {
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, extMark+" 2 mounts outside podman storage") {
 		t.Fatalf("detail lacks bind count:\n%s", v)
 	}
 }

@@ -11,7 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/UncleJS/podmanTUI/internal/urls"
@@ -229,8 +230,19 @@ func (m *Model) hostLabel() string {
 	return "localhost"
 }
 
-// View renders the UI.
-func (m *Model) View() string {
+// View renders the UI on the alternate screen, with mouse capture while
+// it is on.
+func (m *Model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	if m.mouseOn {
+		v.MouseMode = tea.MouseModeCellMotion
+	}
+	return v
+}
+
+// render builds the screen content of the current mode.
+func (m *Model) render() string {
 	switch m.mode {
 	case modeLogs:
 		return m.viewLogs()
@@ -681,8 +693,8 @@ func (m *Model) viewStatus(w int) string {
 }
 
 func (m *Model) viewHelp(w int) string {
-	m.help.Width = w
-	// help.Width does not reliably truncate the short help, so clip every line.
+	m.help.SetWidth(w)
+	// The help width does not reliably truncate the short help, so clip every line.
 	lines := strings.Split(m.help.View(m.keys), "\n")
 	for i, l := range lines {
 		lines[i] = clip(l, w)

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/UncleJS/podmanTUI/internal/podman"
@@ -106,7 +106,7 @@ func lineWith(t *testing.T, view, s string) string {
 
 func TestUsageColumns(t *testing.T) {
 	m := usageModel(t, 140)
-	v := m.View()
+	v := m.View().Content
 	head := lineWith(t, v, "NAME")
 	for _, col := range []string{"STATE", "CPU", "MEM", "DISK", "UPTIME", "IMAGE", "PORTS / URLS", "CREATED"} {
 		if !strings.Contains(head, col) {
@@ -181,7 +181,7 @@ func TestUsageColumnsDrop(t *testing.T) {
 	m := usageModel(t, 140)
 	for _, w := range []int{50, 60, 75, 85, 95, 105, 120} {
 		m.Update(tea.WindowSizeMsg{Width: w, Height: 30})
-		for i, line := range strings.Split(m.View(), "\n") {
+		for i, line := range strings.Split(m.View().Content, "\n") {
 			if lw := ansi.StringWidth(line); lw > w {
 				t.Errorf("width %d: line %d is %d wide: %q", w, i, lw, ansi.Strip(line))
 			}
@@ -218,11 +218,11 @@ func TestDetailUsage(t *testing.T) {
 	if r, _ := m.selected(); r.Name != "demo" {
 		t.Fatalf("selected %s", r.Name)
 	}
-	if v := ansi.Strip(m.View()); !strings.Contains(v, want) {
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, want) {
 		t.Fatalf("pod detail missing %q\n%s", want, v)
 	}
 	press(m, "down") // demo-web: first sample, CPU is the average
-	if l := lineWith(t, m.View(), "pids 3"); !strings.Contains(l, "cpu 153% avg · mem 99.7 MB / 30.3 GB (0.3%)") ||
+	if l := lineWith(t, m.View().Content, "pids 3"); !strings.Contains(l, "cpu 153% avg · mem 99.7 MB / 30.3 GB (0.3%)") ||
 		!strings.Contains(l, "disk 1.2 GB (rw 12 kB, vol 1.2 GB)") {
 		t.Errorf("member usage line %q", l)
 	}
@@ -258,7 +258,7 @@ func TestDetailPruning(t *testing.T) {
 	if hits[2].URL != "http://localhost:18080/" || len(hits) != 1 {
 		t.Fatalf("hits %+v", hits)
 	}
-	for i, l := range strings.Split(m.View(), "\n") {
+	for i, l := range strings.Split(m.View().Content, "\n") {
 		if w := ansi.StringWidth(l); w > 180 {
 			t.Errorf("line %d too wide: %d", i, w)
 		}
@@ -295,7 +295,7 @@ func TestDetailPruning(t *testing.T) {
 func TestInfoUsage(t *testing.T) {
 	m := usageModel(t, 180)
 	press(m, "i") // pod demo
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	scanned := "scanned " + t0.Local().Format("2006-01-02 15:04:05")
 	for _, want := range []string{
 		"─ usage ",
@@ -319,25 +319,25 @@ func TestInfoUsage(t *testing.T) {
 		t.Errorf("usage must come before members and ports\n%s", v)
 	}
 	// Members table: CPU/MEM/DISK columns.
-	if l := lineWith(t, m.View(), "NAME"); !strings.Contains(l, "STATE") || !strings.Contains(l, "CPU") || !strings.Contains(l, "DISK") {
+	if l := lineWith(t, m.View().Content, "NAME"); !strings.Contains(l, "STATE") || !strings.Contains(l, "CPU") || !strings.Contains(l, "DISK") {
 		t.Errorf("members head %q", l)
 	}
-	if l := strings.Join(strings.Fields(lineWith(t, m.View(), "demo-web")), " "); !strings.HasPrefix(l, "demo-web running 153% 99.7M 1.2G") {
+	if l := strings.Join(strings.Fields(lineWith(t, m.View().Content, "demo-web")), " "); !strings.HasPrefix(l, "demo-web running 153% 99.7M 1.2G") {
 		t.Errorf("members demo-web %q", l)
 	}
-	if l := strings.Join(strings.Fields(lineWith(t, m.View(), "demo-tcp")), " "); !strings.HasPrefix(l, "demo-tcp exited – – 512B") {
+	if l := strings.Join(strings.Fields(lineWith(t, m.View().Content, "demo-tcp")), " "); !strings.HasPrefix(l, "demo-tcp exited – – 512B") {
 		t.Errorf("members demo-tcp %q", l)
 	}
 
 	// A member on its first sample: average only.
 	press(m, "esc", "down", "i")
-	v = ansi.Strip(m.View())
+	v = ansi.Strip(m.View().Content)
 	if !strings.Contains(v, "cpu      153% avg since start · of 16 CPUs") || !strings.Contains(v, "volumes  demo-data    1.2 GB") {
 		t.Errorf("member info usage\n%s", v)
 	}
 	// Exited container with disk only.
 	press(m, "esc", "down", "i")
-	if v = ansi.Strip(m.View()); !strings.Contains(v, "cpu      – not running") || !strings.Contains(v, "rw layer 512 B") {
+	if v = ansi.Strip(m.View().Content); !strings.Contains(v, "cpu      – not running") || !strings.Contains(v, "rw layer 512 B") {
 		t.Errorf("exited info usage\n%s", v)
 	}
 	// Running without data yet.
@@ -430,7 +430,7 @@ func TestUptimeColumn(t *testing.T) {
 	src.mu.Unlock()
 	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	run(m, m.fetch())
-	v := m.View()
+	v := m.View().Content
 	head := lineWith(t, v, "NAME")
 	end := strings.Index(head, "UPTIME") + len("UPTIME")
 	for row, want := range map[string]string{"▾ demo ": "5h03m", "├─ demo-web": "1m", "└─ demo-tcp": "–", "redis": "–"} {

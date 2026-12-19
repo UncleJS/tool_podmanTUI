@@ -6,13 +6,14 @@ package ui
 import (
 	"bytes"
 	"context"
+	"image/color"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/UncleJS/podmanTUI/internal/actions"
@@ -257,7 +258,7 @@ func run(m *Model, cmd tea.Cmd) {
 	}
 	// Cursor blink messages re-arm themselves forever (textinput.Focus starts
 	// them), so following them would never return.
-	if msg != nil && reflect.TypeOf(msg).PkgPath() == "github.com/charmbracelet/bubbles/cursor" {
+	if msg != nil && reflect.TypeOf(msg).PkgPath() == "charm.land/bubbles/v2/cursor" {
 		return
 	}
 	if msg != nil {
@@ -268,24 +269,24 @@ func run(m *Model, cmd tea.Cmd) {
 
 func press(m *Model, keys ...string) {
 	for _, k := range keys {
-		var msg tea.KeyMsg
+		var msg tea.KeyPressMsg
 		switch k {
 		case "enter":
-			msg = tea.KeyMsg{Type: tea.KeyEnter}
+			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
 		case "esc":
-			msg = tea.KeyMsg{Type: tea.KeyEsc}
+			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
 		case "down":
-			msg = tea.KeyMsg{Type: tea.KeyDown}
+			msg = tea.KeyPressMsg{Code: tea.KeyDown}
 		case "up":
-			msg = tea.KeyMsg{Type: tea.KeyUp}
+			msg = tea.KeyPressMsg{Code: tea.KeyUp}
 		case "left":
-			msg = tea.KeyMsg{Type: tea.KeyLeft}
+			msg = tea.KeyPressMsg{Code: tea.KeyLeft}
 		case "right":
-			msg = tea.KeyMsg{Type: tea.KeyRight}
+			msg = tea.KeyPressMsg{Code: tea.KeyRight}
 		case " ":
-			msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+			msg = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 		default:
-			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+			msg = tea.KeyPressMsg{Code: []rune(k)[0], Text: k}
 		}
 		_, cmd := m.Update(msg)
 		run(m, cmd)
@@ -294,7 +295,7 @@ func press(m *Model, keys ...string) {
 
 func TestViewRenders(t *testing.T) {
 	m, _, _, _ := newTestModel(t)
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	for _, want := range []string{
 		"podmanTUI", "host: localhost", "show: running only", "refreshed ",
 		"demo", "├─ demo-web", "└─ demo-tcp", "standalone containers", "redis",
@@ -313,15 +314,15 @@ func TestViewRenders(t *testing.T) {
 		t.Error("frontend not sorted first")
 	}
 	// Raw output must contain an OSC 8 hyperlink.
-	if !strings.Contains(m.View(), "\x1b]8;;http://localhost:18080/\x1b\\") {
+	if !strings.Contains(m.View().Content, "\x1b]8;;http://localhost:18080/\x1b\\") {
 		t.Error("no OSC 8 hyperlink in detail pane")
 	}
-	for i, line := range strings.Split(m.View(), "\n") {
+	for i, line := range strings.Split(m.View().Content, "\n") {
 		if w := ansi.StringWidth(line); w > 140 {
 			t.Errorf("line %d too wide: %d", i, w)
 		}
 	}
-	if n := len(strings.Split(m.View(), "\n")); n != 40 {
+	if n := len(strings.Split(m.View().Content, "\n")); n != 40 {
 		t.Errorf("view height %d, want 40", n)
 	}
 }
@@ -329,7 +330,7 @@ func TestViewRenders(t *testing.T) {
 func TestViewNarrow(t *testing.T) {
 	m, _, _, _ := newTestModel(t)
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
-	for i, line := range strings.Split(m.View(), "\n") {
+	for i, line := range strings.Split(m.View().Content, "\n") {
 		if w := ansi.StringWidth(line); w > 60 {
 			t.Errorf("line %d too wide at 60 cols: %d %q", i, w, ansi.Strip(line))
 		}
@@ -354,7 +355,7 @@ func TestSelectionStableAcrossRefresh(t *testing.T) {
 func TestToggleAllAndFilter(t *testing.T) {
 	m, _, _, _ := newTestModel(t)
 	press(m, "a")
-	if !strings.Contains(ansi.Strip(m.View()), "old-app") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "old-app") {
 		t.Fatal("a should show all")
 	}
 	press(m, "/", "r", "e", "d")
@@ -368,6 +369,18 @@ func TestToggleAllAndFilter(t *testing.T) {
 	press(m, "esc")
 	if m.filter.Query != "" {
 		t.Fatal("esc clears filter")
+	}
+}
+
+func TestPasteIntoFilter(t *testing.T) {
+	m, _, _, _ := newTestModel(t)
+	press(m, "a", "/")
+	m.Update(tea.PasteMsg{Content: "red"})
+	if m.filter.Query != "red" {
+		t.Fatalf("paste should set the filter, query = %q", m.filter.Query)
+	}
+	if len(m.rows) != 1 || m.rows[0].Name != "redis" {
+		t.Fatalf("paste should filter rows, got %v", names(m.rows))
 	}
 }
 
@@ -397,7 +410,7 @@ func TestOpenCopyAndPicker(t *testing.T) {
 	if m.mode != modePicker || len(m.pickLinks) != 2 {
 		t.Fatalf("expected picker, mode=%d links=%d", m.mode, len(m.pickLinks))
 	}
-	if !strings.Contains(ansi.Strip(m.View()), "Open which URL?") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "Open which URL?") {
 		t.Fatal("picker not rendered")
 	}
 	press(m, "2")
@@ -413,8 +426,8 @@ func TestOpenCopyAndPicker(t *testing.T) {
 func TestLifecycleConfirm(t *testing.T) {
 	m, _, act, _ := newTestModel(t)
 	press(m, "x")
-	if m.mode != modeConfirm || !strings.Contains(ansi.Strip(m.View()), "Stop pod demo (via systemctl --user demo-pod.service)? [y/n]") {
-		t.Fatalf("no confirm prompt:\n%s", ansi.Strip(m.View()))
+	if m.mode != modeConfirm || !strings.Contains(ansi.Strip(m.View().Content), "Stop pod demo (via systemctl --user demo-pod.service)? [y/n]") {
+		t.Fatalf("no confirm prompt:\n%s", ansi.Strip(m.View().Content))
 	}
 	press(m, "n")
 	if len(act.verbs) != 0 {
@@ -435,7 +448,7 @@ func TestLogsView(t *testing.T) {
 	if m.mode != modeLogs {
 		t.Fatal("not in logs mode")
 	}
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	if !strings.Contains(v, "hello from logs") || !strings.Contains(v, "logs · container redis") {
 		t.Fatalf("logs view:\n%s", v)
 	}
@@ -478,12 +491,12 @@ func TestCollapseKeys(t *testing.T) {
 	if r, _ := m.selected(); r.Kind != RowPod || !r.Collapsed {
 		t.Fatalf("selected %+v", r)
 	}
-	if !strings.Contains(ansi.Strip(m.View()), "▸ demo") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "▸ demo") {
 		t.Fatal("collapsed marker missing")
 	}
 	press(m, " ")
 	rowsAre("demo,demo-web,demo-tcp,redis")
-	if !strings.Contains(ansi.Strip(m.View()), "▾ demo") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "▾ demo") {
 		t.Fatal("expanded marker missing")
 	}
 	press(m, "left")
@@ -520,13 +533,13 @@ func mouseModel(t *testing.T) (*Model, *fakeActions, *time.Time) {
 }
 
 func click(m *Model, x, y int) {
-	_, cmd := m.Update(tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	_, cmd := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	run(m, cmd)
 	m.View()
 }
 
 func wheel(m *Model, b tea.MouseButton) {
-	_, cmd := m.Update(tea.MouseMsg{X: 10, Y: 3, Action: tea.MouseActionPress, Button: b})
+	_, cmd := m.Update(tea.MouseWheelMsg{X: 10, Y: 3, Button: b})
 	run(m, cmd)
 	m.View()
 }
@@ -577,12 +590,12 @@ func TestMouseFoldPod(t *testing.T) {
 
 func TestMouseWheel(t *testing.T) {
 	m, _, _ := mouseModel(t)
-	wheel(m, tea.MouseButtonWheelDown)
-	wheel(m, tea.MouseButtonWheelDown)
+	wheel(m, tea.MouseWheelDown)
+	wheel(m, tea.MouseWheelDown)
 	if r, _ := m.selected(); r.Name != "demo-tcp" {
 		t.Fatalf("wheel down selected %s", r.Name)
 	}
-	wheel(m, tea.MouseButtonWheelUp)
+	wheel(m, tea.MouseWheelUp)
 	if r, _ := m.selected(); r.Name != "demo-web" {
 		t.Fatalf("wheel up selected %s", r.Name)
 	}
@@ -635,18 +648,66 @@ func TestMouseToggleKey(t *testing.T) {
 	}
 }
 
+func TestViewModes(t *testing.T) {
+	m, _, _ := mouseModel(t)
+	v := m.View()
+	if !v.AltScreen || v.MouseMode != tea.MouseModeCellMotion {
+		t.Fatalf("view: alt %v mouse %v, want alt screen with cell motion", v.AltScreen, v.MouseMode)
+	}
+	press(m, "m")
+	if v := m.View(); !v.AltScreen || v.MouseMode != tea.MouseModeNone {
+		t.Fatalf("mouse off: alt %v mouse %v", v.AltScreen, v.MouseMode)
+	}
+	m, _, _, _ = newTestModel(t) // Config.Mouse false (--no-mouse)
+	if v := m.View(); v.MouseMode != tea.MouseModeNone {
+		t.Fatalf("no-mouse start: mouse %v", v.MouseMode)
+	}
+}
+
+func TestMouseIgnoresReleaseMotionAndOtherButtons(t *testing.T) {
+	m, act, _ := mouseModel(t)
+	before, _ := m.selected()
+	top := bodyTop + 3
+	for _, msg := range []tea.Msg{
+		tea.MouseReleaseMsg{X: 20, Y: top, Button: tea.MouseLeft},
+		tea.MouseMotionMsg{X: 20, Y: top, Button: tea.MouseLeft},
+		tea.MouseClickMsg{X: 20, Y: top, Button: tea.MouseRight},
+	} {
+		_, cmd := m.Update(msg)
+		run(m, cmd)
+		m.View()
+		if r, _ := m.selected(); r.Key() != before.Key() || len(act.opened) != 0 {
+			t.Fatalf("%T moved the selection to %s or opened %v", msg, r.Name, act.opened)
+		}
+	}
+}
+
+func TestBackgroundColorSwitchesTheme(t *testing.T) {
+	m, _, _, _ := newTestModel(t)
+	defer setTheme(true)
+	dark := colText
+	m.Update(tea.BackgroundColorMsg{Color: color.White})
+	if colText == dark {
+		t.Fatal("a light background kept the dark palette")
+	}
+	m.Update(tea.BackgroundColorMsg{Color: color.Black})
+	if colText != dark {
+		t.Fatal("a dark background did not restore the dark palette")
+	}
+}
+
 // --- listening container ---
 
 func TestOwnersInDetail(t *testing.T) {
 	m, _, _, _ := newTestModel(t)
-	v := ansi.Strip(m.View())
+	v := ansi.Strip(m.View().Content)
 	for _, want := range []string{"→ 80/tcp  demo-web", "→ 9000/tcp  ?"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("pod detail missing %q\n%s", want, v)
 		}
 	}
 	press(m, "down") // member demo-web: same pod links
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "→ 80/tcp  demo-web") {
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "→ 80/tcp  demo-web") {
 		t.Errorf("member detail missing owner\n%s", v)
 	}
 	links := m.linksFor(m.rows[1])
