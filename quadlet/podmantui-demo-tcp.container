@@ -9,7 +9,7 @@ Description=podmanTUI demo tcp (busybox nc)
 
 [Container]
 ContainerName=podmantui-demo-tcp
-Image=docker.io/library/alpine:3.24
+Image=docker.io/library/alpine:3.25
 Pod=podmantui-demo.pod
 Label=io.podmantui.project=podmantui
 Exec=nc -lk -p 9000 -e echo hello

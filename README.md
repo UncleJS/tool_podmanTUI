@@ -1,7 +1,7 @@
 # podmanTUI
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-[![Go 1.25](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![Podman rootless](https://img.shields.io/badge/Podman-rootless-892CA0?logo=podman&logoColor=white)](https://podman.io/)
 [![Bubble Tea](https://img.shields.io/badge/TUI-Bubble_Tea-FF5F87)](https://github.com/charmbracelet/bubbletea)
 
@@ -229,7 +229,7 @@ All lifecycle scripts live in `scripts/`. They only call `podman` and `systemctl
 | `scripts/restart.sh` | Run `stop.sh`, then `start.sh`. |
 | `scripts/uninstall.sh` | Stop the services and remove everything the repo created (see below). |
 
-`scripts/uninstall.sh` by default stops the demo services and runs `reset-failed`, then removes the project's containers, the demo pod, the built images with their intermediate and dangling layers, the base images pulled for the repo (`golang:1.25-alpine`, `nginx:1.30-alpine`, `alpine:3.24`; skipped and reported if another container still uses them), project networks and secrets, and `~/.local/bin/podmantui`. Volumes and Quadlet units are kept unless a flag asks for them. At the end it checks `podman ps -a`, `pod ls`, `images`, `volume ls`, `network ls`, `secret ls`, the unit directory, the binary and the demo systemd user units for the install's exact names and its `io.podmantui.project` label, reports what it finds, and exits non-zero if something that should be gone remains.
+`scripts/uninstall.sh` by default stops the demo services and runs `reset-failed`, then removes the project's containers, the demo pod, the built images with their intermediate and dangling layers, the base images pulled for the repo (`golang:1.27-alpine`, `nginx:1.30-alpine`, `alpine:3.25`, plus `golang:1.25-alpine` and `alpine:3.24` left by older versions; skipped and reported if another container still uses them), project networks and secrets, and `~/.local/bin/podmantui`. Volumes and Quadlet units are kept unless a flag asks for them. At the end it checks `podman ps -a`, `pod ls`, `images`, `volume ls`, `network ls`, `secret ls`, the unit directory, the binary and the demo systemd user units for the install's exact names and its `io.podmantui.project` label, reports what it finds, and exits non-zero if something that should be gone remains.
 
 ### Uninstall flags
 
@@ -248,7 +248,7 @@ The units in `quadlet/` define a small pod (`podmantui-demo`, systemd unit `podm
 |------|-----------|----------------|
 | `podmantui-demo.pod` | pod `podmantui-demo` | `10220` -> `80`, `10221` -> `9000` |
 | `podmantui-demo-web.container` | `nginx:1.30-alpine` with the `podmantui-demo-data` volume on `/usr/share/nginx/html`, a 16 MB tmpfs on `/tmp` and a `wget` health check every 30 s | `http://localhost:10220/` (shows as `HTTP 200`, listener `podmantui-demo-web`) |
-| `podmantui-demo-tcp.container` | `alpine:3.24` running `nc` | `localhost:10221` (plain TCP, shows as `TCP`, listener `podmantui-demo-tcp`) |
+| `podmantui-demo-tcp.container` | `alpine:3.25` running `nc` | `localhost:10221` (plain TCP, shows as `TCP`, listener `podmantui-demo-tcp`) |
 | `podmantui-demo-data.volume` | named volume `podmantui-demo-data` (nginx web root; Podman copies the image's files into it on first use) | – |
 
 The demo units have no `[Install]` section, so they never start on login; use `scripts/start.sh`. They are only installed by `scripts/install.sh --demo`. The volume is kept by `scripts/uninstall.sh` unless `--purge` is given (with `JOB=<slug>`, only that instance's `podmantui-demo-data-<slug>`).
